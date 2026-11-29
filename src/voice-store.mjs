@@ -4,8 +4,8 @@
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { resolveHostCli, resolveHostUserData } from './workspace-resolver.mjs';
 
 export const VOICE_MAX_BYTES = 65536;
 export const VOICE_SAMPLE_MIN_CHARS = 60;
@@ -33,10 +33,7 @@ export const VOICE_PROFILE_TEMPLATE = `# 我的语气档案（Voice Profile）
 `;
 
 function orcaConfigParent() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca');
+  return resolveHostUserData();
 }
 
 export function resolveDesignHome(overrideHome) {
@@ -302,7 +299,7 @@ function defaultExecOrca(orcaBin, args, timeout = 5000) {
  * Degrades gracefully when Orca CLI is missing, times out, or transcripts are unreadable.
  */
 export async function scanOrcaSessionsForVoice(wsRoot, opts = {}) {
-  const orcaBin = opts.orcaBin || process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca';
+  const orcaBin = opts.orcaBin || resolveHostCli();
   const execOrca = opts.execOrca || defaultExecOrca;
   const maxSessions = opts.maxSessions ?? 8;
   const minChars = opts.minChars ?? VOICE_SAMPLE_MIN_CHARS;

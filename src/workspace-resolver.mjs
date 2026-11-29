@@ -1,8 +1,13 @@
-// 共享 Orca CLI 路径解析、Gallery Build ID 计算与实时工作区解析器
+// 共享宿主识别、三端 CLI 路径解析、Gallery Build ID 计算与实时工作区解析器
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __resolverFilename = fileURLToPath(import.meta.url);
+const DEFAULT_PLUGIN_ROOT = path.dirname(path.dirname(__resolverFilename));
 
 const REMOTE_URI_RE = /^(?:ssh|vscode-remote|orca-remote|remote):\/\//i;
 
@@ -14,32 +19,233 @@ export function isRemoteIdentifier(raw) {
   return parts.length >= 3;
 }
 
-export function resolveOrcaBin(env = process.env, proc = process, existsSyncFn = fs.existsSync) {
-  const fromEnv = typeof env?.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : '';
-  if (fromEnv) return fromEnv;
-
-  const execPath = String(proc?.execPath || '');
-  const appIdx = execPath.indexOf('.app/Contents/');
-  if (appIdx !== -1) {
-    const appBase = execPath.slice(0, appIdx + '.app/Contents'.length);
-    const macCandidate = path.join(appBase, 'Resources', 'bin', 'orca');
-    if (existsSyncFn(macCandidate)) return macCandidate;
+export function detectHostAppFolder(
+  pluginRoot = DEFAULT_PLUGIN_ROOT,
+  { execPath = process.execPath || '', resourcesPath = process.resourcesPath || '', env = process.env } = {}
+) {
+  const safeEnv = env || {};
+  const cliEnv = String(safeEnv.ORCA_CLI_COMMAND || '').trim();
+  const userDataEnv = String(safeEnv.ORCA_USER_DATA || '').trim();
+  const target = [execPath, resourcesPath, pluginRoot, userDataEnv, cliEnv].join('\n');
+  if (/lkl-pmstudio|pmstudio/i.test(target) || /(?:^|[\\/])pms(?:-dev)?(?:\.cmd|\.exe)?$/i.test(cliEnv)) {
+    return 'LKL-PMStudio';
   }
-
-  if (proc?.resourcesPath) {
-    const binName = proc.platform === 'win32'
-      ? 'orca.cmd'
-      : (proc.platform === 'linux' ? 'orca-ide' : 'orca');
-    const resCandidate = path.join(proc.resourcesPath, 'bin', binName);
-    if (existsSyncFn(resCandidate)) return resCandidate;
-  }
-
-  if (proc?.platform === 'darwin') {
-    const defaultMac = '/Applications/Orca.app/Contents/Resources/bin/orca';
-    if (existsSyncFn(defaultMac)) return defaultMac;
-  }
-
   return 'orca';
+}
+
+export function resolveHostUserData(
+  pluginRoot = DEFAULT_PLUGIN_ROOT,
+  {
+    platform = process.platform,
+    execPath = process.execPath || '',
+    resourcesPath = process.resourcesPath || '',
+    env = process.env,
+  } = {}
+) {
+  const safeEnv = env || {};
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const envSet = String(safeEnv.ORCA_USER_DATA || '').trim();
+  if (envSet) return pathApi.resolve(envSet);
+
+  // 若插件位于 <userData>/plugins/<pluginKey> 下（排除仓库内 resources/plugins/seeds|launch），反推真实宿主 userData
+  const rawRoot = String(pluginRoot || DEFAULT_PLUGIN_ROOT).trim();
+  if (rawRoot) {
+    const resolvedRoot = pathApi.resolve(rawRoot);
+    const sep = platform === 'win32' ? '\\' : '/';
+    const marker = `${sep}plugins${sep}`;
+    const idx = resolvedRoot.lastIndexOf(marker);
+    if (idx > 0) {
+      const before = resolvedRoot.slice(0, idx);
+      const after = resolvedRoot.slice(idx + marker.length);
+      const isPackagedResourceSeed =
+        before.toLowerCase().endsWith(`${sep}resources`) &&
+        /^(?:seeds|launch)(?:[\\/]|$)/i.test(after);
+      if (!isPackagedResourceSeed) {
+        return before;
+      }
+    }
+  }
+
+  const home = String(
+    safeEnv.HOME || safeEnv.USERPROFILE || (env === process.env ? os.homedir() : '')
+  ).trim();
+  const appFolder = detectHostAppFolder(rawRoot, { execPath, resourcesPath, env: safeEnv });
+  if (platform === 'darwin') return pathApi.join(home, 'Library', 'Application Support', appFolder);
+  if (platform === 'win32') return pathApi.join(safeEnv.APPDATA || pathApi.join(home, 'AppData', 'Roaming'), appFolder);
+  return pathApi.join(safeEnv.XDG_CONFIG_HOME || pathApi.join(home, '.config'), appFolder);
+}
+
+export function resolveProfileDb(
+  pluginRoot = DEFAULT_PLUGIN_ROOT,
+  {
+    platform = process.platform,
+    execPath = process.execPath || '',
+    resourcesPath = process.resourcesPath || '',
+    env = process.env,
+    existsSync = fs.existsSync,
+    readdirSync = fs.readdirSync,
+  } = {}
+) {
+  const safeEnv = env || {};
+  const envSet = String(safeEnv.ORCA_PROFILE_DB || '').trim();
+  if (envSet) return envSet;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const userData = resolveHostUserData(pluginRoot, { platform, execPath, resourcesPath, env: safeEnv });
+  const defaultDb = pathApi.join(userData, 'profiles', 'local-default', 'profile-state.db');
+  try {
+    if (existsSync(defaultDb)) return defaultDb;
+  } catch { /* fallback */ }
+  try {
+    const profilesDir = pathApi.join(userData, 'profiles');
+    for (const entry of readdirSync(profilesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const candidate = pathApi.join(profilesDir, entry.name, 'profile-state.db');
+      if (existsSync(candidate)) return candidate;
+    }
+  } catch { /* fallback */ }
+  return defaultDb;
+}
+
+export function resolveHostCli(
+  pluginRoot = DEFAULT_PLUGIN_ROOT,
+  {
+    platform = process.platform,
+    execPath = process.execPath || '',
+    resourcesPath = process.resourcesPath || '',
+    env = process.env,
+    existsSync = fs.existsSync,
+  } = {}
+) {
+  const safeEnv = env || {};
+  const envSet = String(safeEnv.ORCA_CLI_COMMAND || '').trim();
+  if (envSet) return envSet;
+
+  const exec = String(execPath || '').trim();
+  const resPath = String(resourcesPath || '').trim();
+  const isPms = detectHostAppFolder(pluginRoot, { execPath: exec, resourcesPath: resPath, env: safeEnv }) === 'LKL-PMStudio';
+  const binNames = platform === 'win32'
+    ? (isPms ? ['pms.cmd', 'pms.exe', 'pms-dev.cmd', 'orca.cmd', 'orca.exe'] : ['orca.cmd', 'orca.exe', 'pms.cmd', 'pms.exe'])
+    : platform === 'linux'
+      ? (isPms ? ['pms', 'pms-dev', 'orca-ide', 'orca'] : ['orca-ide', 'orca', 'pms'])
+      : (isPms ? ['pms', 'pms-dev', 'orca'] : ['orca', 'pms']);
+
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const home = String(safeEnv.HOME || safeEnv.USERPROFILE || (env === process.env ? os.homedir() : '')).trim();
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (candidate) => {
+    if (!candidate || seen.has(candidate)) return;
+    seen.add(candidate);
+    candidates.push(candidate);
+  };
+
+  if (resPath) {
+    for (const name of binNames) {
+      pushCandidate(pathApi.join(resPath, 'bin', name));
+    }
+  }
+
+  if (platform === 'darwin') {
+    const appMatch = exec.match(/^(.+?\.app)\/Contents\//);
+    if (appMatch) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(appMatch[1], 'Contents', 'Resources', 'bin', name));
+      }
+    }
+    const pmsApps = [
+      '/Applications/LKL-PMStudio.app',
+      ...(home ? [pathApi.join(home, 'Applications', 'LKL-PMStudio.app')] : []),
+    ];
+    const orcaApps = [
+      '/Applications/Orca.app',
+      ...(home ? [pathApi.join(home, 'Applications', 'Orca.app')] : []),
+    ];
+    const orderedApps = isPms ? [...pmsApps, ...orcaApps] : [...orcaApps, ...pmsApps];
+    for (const appDir of orderedApps) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(appDir, 'Contents', 'Resources', 'bin', name));
+      }
+    }
+  } else if (platform === 'win32') {
+    if (exec) {
+      const exeDir = pathApi.dirname(exec);
+      for (const base of [exeDir, pathApi.dirname(exeDir)]) {
+        for (const name of binNames) {
+          pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+          pushCandidate(pathApi.join(base, name));
+        }
+      }
+    }
+    const localAppData = String(safeEnv.LOCALAPPDATA || '').trim();
+    const programFiles = String(safeEnv.ProgramFiles || safeEnv.PROGRAMFILES || '').trim();
+    const pmsBases = [
+      ...(localAppData ? [pathApi.join(localAppData, 'Programs', 'LKL-PMStudio')] : []),
+      ...(programFiles ? [pathApi.join(programFiles, 'LKL-PMStudio')] : []),
+    ];
+    const orcaBases = [
+      ...(localAppData ? [pathApi.join(localAppData, 'Programs', 'Orca')] : []),
+      ...(programFiles ? [pathApi.join(programFiles, 'Orca')] : []),
+    ];
+    const orderedBases = isPms ? [...pmsBases, ...orcaBases] : [...orcaBases, ...pmsBases];
+    for (const base of orderedBases) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+      }
+    }
+  } else {
+    if (exec) {
+      const exeDir = pathApi.dirname(exec);
+      for (const base of [exeDir, pathApi.dirname(exeDir)]) {
+        for (const name of binNames) {
+          pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+          pushCandidate(pathApi.join(base, 'bin', name));
+        }
+      }
+    }
+    const appDir = String(safeEnv.APPDIR || '').trim();
+    if (appDir) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(appDir, 'resources', 'bin', name));
+      }
+    }
+    const pmsDirs = [
+      '/opt/LKL-PMStudio/resources/bin',
+      '/usr/lib/lkl-pmstudio/resources/bin',
+    ];
+    const orcaDirs = [
+      '/opt/Orca/resources/bin',
+      '/usr/lib/orca/resources/bin',
+    ];
+    const userDirs = home ? [pathApi.join(home, '.local', 'bin')] : [];
+    const orderedDirs = isPms ? [...pmsDirs, ...userDirs, ...orcaDirs] : [...orcaDirs, ...userDirs, ...pmsDirs];
+    for (const dir of orderedDirs) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(dir, name));
+      }
+    }
+  }
+
+  for (const c of candidates) {
+    try {
+      if (existsSync(c)) return c;
+    } catch { /* ignore */ }
+  }
+  return binNames[0];
+}
+
+export function resolveOrcaBin(
+  env = process.env,
+  proc = process,
+  existsSyncFn = fs.existsSync,
+  pluginRoot = DEFAULT_PLUGIN_ROOT
+) {
+  return resolveHostCli(pluginRoot, {
+    platform: proc?.platform ?? process.platform,
+    execPath: proc?.execPath ?? '',
+    resourcesPath: proc?.resourcesPath ?? '',
+    env: env || {},
+    existsSync: existsSyncFn,
+  });
 }
 
 export function computeGalleryBuildId(pluginRoot) {

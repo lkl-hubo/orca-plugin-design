@@ -2,18 +2,15 @@
 // 职责：按工作区哈希将专栏与期号索引原子落盘于 <ORCA_DESIGN_HOME>/columns/<wsHash24>.json，零侵入 .design/ 原作品目录
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { resolveHostUserData } from './workspace-resolver.mjs';
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const NAME_MAX = 80;
 const DESC_MAX = 500;
 
 function orcaConfigParent() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca');
+  return resolveHostUserData();
 }
 
 export function resolveDesignHome(designHome) {

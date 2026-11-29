@@ -8,11 +8,11 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import activate from '../src/worker.js';
-import { computeGalleryBuildId, parseProfileWorkspace } from '../src/workspace-resolver.mjs';
+import { computeGalleryBuildId, parseProfileWorkspace, resolveHostCli } from '../src/workspace-resolver.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BUILD_ID = computeGalleryBuildId(ROOT);
-const ORCA_BIN = process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca';
+const ORCA_BIN = resolveHostCli(ROOT);
 
 function createMockOrca(extra = {}) {
   const commands = new Map();

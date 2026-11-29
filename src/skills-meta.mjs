@@ -1,4 +1,10 @@
 // 设计中心 · 9 类 Open Artifact 作品元数据、旧 .design/ 映射与共享规范
+export {
+  detectHostAppFolder,
+  resolveHostCli,
+  resolveHostUserData,
+  resolveProfileDb,
+} from './workspace-resolver.mjs';
 
 export const LEGACY_TO_TYPE = {
   'claude-slides': 'slides',

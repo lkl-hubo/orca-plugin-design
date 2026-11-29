@@ -74,7 +74,9 @@ import {
 } from './voice-store.mjs';
 
 import {
-  resolveOrcaBin,
+  resolveHostCli,
+  resolveHostUserData,
+  resolveProfileDb,
   computeGalleryBuildId,
   parseProfileWorkspace,
 } from './workspace-resolver.mjs';
@@ -82,7 +84,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const pluginRoot = path.dirname(path.dirname(__filename));
 const STATE_FILE = process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), 'prototype-studio-state.json');
-const ORCA_BIN = resolveOrcaBin();
+const ORCA_BIN = resolveHostCli(pluginRoot);
 const PORT = Number(process.env.PORT) || 3480;
 const PKG_VERSION = (() => {
   try {
@@ -115,10 +117,7 @@ const STAMP_MAX_ENTRIES = 20000;
 const TRASH_ID = /^[0-9a-f]{24}-\d+$/;
 
 function orcaConfigParent() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca');
+  return resolveHostUserData(pluginRoot);
 }
 
 function dshHome() {
@@ -456,7 +455,7 @@ function isInstalledPluginPath(target) {
   return p === root || p.startsWith(root + path.sep);
 }
 
-const PROFILE_DB = process.env.ORCA_PROFILE_DB || path.join(orcaConfigParent(), 'profiles', 'local-default', 'profile-state.db');
+const PROFILE_DB = resolveProfileDb(pluginRoot);
 
 function validWsRoot(p) {
   if (typeof p !== 'string' || !path.isAbsolute(p)) return false;

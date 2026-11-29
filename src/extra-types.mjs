@@ -6,16 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveHostUserData } from './workspace-resolver.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PLUGIN_ROOT = path.resolve(MODULE_DIR, '..');
 export const BUNDLED_CUSTOM_TYPES = Object.freeze(['social-cards', 'long-page']);
 
 function orcaConfigParent() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca');
+  return resolveHostUserData(DEFAULT_PLUGIN_ROOT);
 }
 
 export function resolveDesignHome(overrideHome) {

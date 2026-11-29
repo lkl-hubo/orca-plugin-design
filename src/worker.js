@@ -12,7 +12,9 @@ import {
 import { ensureRuntime, getRuntimeStatus } from './runtime-manager.mjs';
 import { syncBundledExtraTypes } from './extra-types.mjs';
 import {
-  resolveOrcaBin,
+  resolveHostCli,
+  resolveHostUserData,
+  resolveProfileDb,
   computeGalleryBuildId,
   resolveActiveWorkspace,
 } from './workspace-resolver.mjs';
@@ -23,10 +25,7 @@ const GALLERY_SCRIPT = path.join(pluginRoot, 'src', 'gallery-server.mjs');
 const EXPECTED_BUILD_ID = computeGalleryBuildId(pluginRoot);
 
 function installRoot() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca', 'plugins');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca', 'plugins');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca', 'plugins');
+  return path.join(resolveHostUserData(pluginRoot), 'plugins');
 }
 
 function isInstalledPluginPath(target) {
@@ -36,13 +35,7 @@ function isInstalledPluginPath(target) {
 }
 
 function defaultProfileDbPath() {
-  const home = process.env.HOME || os.homedir();
-  const cfgParent = process.platform === 'darwin'
-    ? path.join(home, 'Library', 'Application Support', 'orca')
-    : (process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca')
-      : path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca'));
-  return process.env.ORCA_PROFILE_DB || path.join(cfgParent, 'profiles', 'local-default', 'profile-state.db');
+  return resolveProfileDb(pluginRoot);
 }
 
 function defaultRunCli(orcaBin, args, timeout = 3000) {
@@ -64,7 +57,8 @@ function writeJsonAtomic(filePath, data) {
 export default async function activate(orca, deps = {}) {
   orca.log('设计中心 worker activating...');
 
-  const orcaBin = deps.orcaBin || resolveOrcaBin();
+  const orcaBin = deps.orcaBin || resolveHostCli(pluginRoot);
+  const hostUserData = resolveHostUserData(pluginRoot);
   const galleryPort = Number(deps.port || process.env.PORT) || 3480;
   const galleryUrl = `http://127.0.0.1:${galleryPort}/`;
   const stateFile = deps.stateFile || process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), 'prototype-studio-state.json');
@@ -345,6 +339,7 @@ export default async function activate(orca, deps = {}) {
             ELECTRON_RUN_AS_NODE: '1',
             PORT: String(galleryPort),
             ORCA_CLI_COMMAND: orcaBin,
+            ORCA_USER_DATA: hostUserData,
             ORCA_PROFILE_DB: profileDbPath,
             ORCA_STATE_FILE: stateFile,
           },
