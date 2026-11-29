@@ -87,7 +87,7 @@ function browserPageId(result) {
 }
 
 export default async function activate(orca) {
-  orca.log('Lakala-Design-Plugin worker activating...');
+  orca.log('设计中心 worker activating...');
 
   const HOST_USER_DATA = resolveHostUserData(pluginRoot);
   const ORCA_BIN = resolveHostCli(pluginRoot);
@@ -789,8 +789,8 @@ export default async function activate(orca) {
   }
   function galleryLoading(on) {
     sbUpdate(on
-      ? { id: 'gallery', text: '⟳ 打开中…', tone: 'accent', tooltip: 'Lakala-Design-Plugin · 正在打开项目库' }
-      : { ...SB_IDLE, tooltip: 'Lakala-Design-Plugin · 打开设计项目库' });
+      ? { id: 'gallery', text: '⟳ 打开中…', tone: 'accent', tooltip: '设计中心 · 正在打开项目库' }
+      : { ...SB_IDLE, tooltip: '设计中心 · 打开设计项目库' });
   }
 
   async function openGalleryTab() {
@@ -1101,7 +1101,7 @@ export default async function activate(orca) {
 
   startTabCacheLoop();
   ensureGalleryRunning({ timeoutMs: STARTUP_TIMEOUT_MS }).catch(() => {});
-  orca.log('Lakala-Design-Plugin worker activated successfully.');
+  orca.log('设计中心 worker activated successfully.');
 
   return {
     dispose() {

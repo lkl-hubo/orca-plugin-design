@@ -1,4 +1,4 @@
-// Lakala-Design-Plugin · 共享工作区解析与路径写护栏（零外部依赖）
+// 设计中心 · 共享工作区解析与路径写护栏（零外部依赖）
 // 供 src/worker.js 与 src/gallery-server.mjs 共用，统一拦截远程 URI、插件安装目录与系统保护路径。
 import fs from 'node:fs';
 import os from 'node:os';

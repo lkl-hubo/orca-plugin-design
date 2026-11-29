@@ -1,4 +1,4 @@
-// Lakala-Design-Plugin · 技能元数据与共享规范
+// 设计中心 · 技能元数据与共享规范
 // 对齐 baoyu-design v2.12.0 及 dsh-claude-artifacts 规范
 import fs from 'node:fs';
 import os from 'node:os';

@@ -1,4 +1,4 @@
-// Lakala-Design-Plugin · 工作区画廊界面模块（双语目录、工作室布局样式与交互脚本）
+// 设计中心 · 工作区画廊界面模块（双语目录、工作室布局样式与交互脚本）
 import {
   SKILLS,
   SKILL_BY_ID,
@@ -3644,7 +3644,7 @@ function updateWorkspaceBadge() {
 
 function renderAll() {
   document.documentElement.lang = locale();
-  document.title = t('works') + ' · Lakala-Design-Plugin';
+  document.title = t('works') + ' · 设计中心';
   document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
@@ -4007,7 +4007,7 @@ export function buildGalleryHtml({
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${text('works')} · Lakala-Design-Plugin</title>
+<title>${text('works')} · 设计中心</title>
 <script>
 try {
   const requested = new URLSearchParams(location.search).get('lang');
@@ -4030,7 +4030,7 @@ try {
         </svg>
       </span>
       <span class="rail-brand-text">
-        <span class="rail-brand-name">Lakala-Design-Plugin</span>
+        <span class="rail-brand-name">设计中心</span>
         <span class="rail-brand-tag">Design Studio</span>
       </span>
     </div>
