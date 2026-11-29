@@ -543,7 +543,7 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
   assert.equal(manifest.contributes.panels, undefined, 'panels must be replaced by left-sidebar pages');
   assert.ok(Array.isArray(manifest.contributes.pages) && manifest.contributes.pages.length >= 1);
   assert.equal(manifest.contributes.pages[0].id, 'studio');
-  assert.equal(manifest.contributes.pages[0].title, '项目库');
+  assert.equal(manifest.contributes.pages[0].title, '设计中心');
   assert.equal(manifest.contributes.pages[0].icon, 'assets/sidebar-icon.svg');
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/sidebar-icon.svg')), 'sidebar icon svg must exist');
   assert.equal(manifest.contributes.pages[0].ui, 'components');
