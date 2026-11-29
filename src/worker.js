@@ -505,6 +505,35 @@ export default async function activate(orca, deps = {}) {
     return { ok: true, reused: false, pageId };
   }
 
+  function resolveWorkspaceHostId(wsInfo) {
+    const wt = String(wsInfo?.worktreeId || '').trim();
+    if (wt) return wt;
+    const sel = String(wsInfo?.selector || '').trim();
+    if (sel.startsWith('id:')) return sel.slice(3);
+    if (sel.startsWith('folder:')) return sel;
+    const rootPath = String(wsInfo?.workspaceRoot || '').trim();
+    if (rootPath && Array.isArray(openedWorkspaces)) {
+      const hit = openedWorkspaces.find((w) => w && w.path === rootPath);
+      if (hit?.id) return String(hit.id);
+    }
+    return '';
+  }
+
+  async function focusWorkspaceView(wsInfo) {
+    if (!orca.host?.call) return;
+    let id = resolveWorkspaceHostId(wsInfo);
+    if (!id && wsInfo?.workspaceRoot) {
+      const listed = await orca.host.call('workspace.list').catch(() => null);
+      const list = listed?.workspaces || listed?.result?.workspaces || [];
+      if (Array.isArray(list) && list.length > 0) {
+        openedWorkspaces = list;
+        id = resolveWorkspaceHostId(wsInfo);
+      }
+    }
+    if (!id) return;
+    await orca.host.call('workspace.open', { workspaceId: id }).catch(() => {});
+  }
+
   async function openGalleryTab(targetUrl = galleryUrl) {
     if (galleryOpenInFlight) return galleryOpenInFlight;
 
@@ -514,6 +543,7 @@ export default async function activate(orca, deps = {}) {
       && Date.now() - lastGalleryOpenAt < 2000
       && (!currentKey || currentKey === lastGalleryWsKey)
     ) {
+      await focusWorkspaceView({ selector: workspaceSelector, workspaceRoot });
       return { ok: true, reused: true, throttled: true };
     }
 
@@ -540,6 +570,7 @@ export default async function activate(orca, deps = {}) {
           return { ok: false, code: ready.code, error: ready.error };
         }
 
+        await focusWorkspaceView(wsRes);
         const tabRes = await openOrRevealMainTab(targetUrl, wsRes);
         lap('tab-open');
         if (!tabRes.ok) {
@@ -618,6 +649,7 @@ export default async function activate(orca, deps = {}) {
     const rawLink = r.pageUrl || r.url;
     if (rawLink) {
       const fullUrl = new URL(rawLink, galleryUrl).toString();
+      await focusWorkspaceView(wsRes);
       const tabRes = await openOrRevealMainTab(fullUrl, wsRes);
       if (!tabRes.ok) {
         orca.log(`Browser tab create failed: ${tabRes.error}`);

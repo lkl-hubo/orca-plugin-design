@@ -20,6 +20,7 @@ function createMockOrca(extra = {}) {
   const panelHandlers = new Map();
   const eventHandlers = new Map();
   const posted = [];
+  const hostCalls = [];
   const orca = {
     log: () => {},
     commands: { register: (id, fn) => { commands.set(id, fn); return { dispose: () => {} }; } },
@@ -29,14 +30,15 @@ function createMockOrca(extra = {}) {
     },
     events: { on: (ev, fn) => { eventHandlers.set(ev, fn); return { dispose: () => {} }; } },
     host: {
-      call: async (method) => {
+      call: async (method, params) => {
+        hostCalls.push({ method, params });
         if (method === 'workspace.list') return extra.workspaces || { workspaces: [] };
         if (method === 'workspace.readContext') return extra.context ?? null;
         return {};
       },
     },
   };
-  return { orca, commands, panelHandlers, eventHandlers, posted };
+  return { orca, commands, panelHandlers, eventHandlers, posted, hostCalls };
 }
 
 test('1. 主对话区新建 Tab：不带 --split，必调 tab switch --focus 与 tab current 校验', async () => {
@@ -541,6 +543,9 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
   assert.equal(manifest.contributes.panels, undefined, 'panels must be replaced by left-sidebar pages');
   assert.ok(Array.isArray(manifest.contributes.pages) && manifest.contributes.pages.length >= 1);
   assert.equal(manifest.contributes.pages[0].id, 'studio');
+  assert.equal(manifest.contributes.pages[0].title, '项目库');
+  assert.equal(manifest.contributes.pages[0].icon, 'assets/sidebar-icon.svg');
+  assert.ok(fs.existsSync(path.join(ROOT, 'assets/sidebar-icon.svg')), 'sidebar icon svg must exist');
   assert.equal(manifest.contributes.pages[0].ui, 'components');
   assert.equal(manifest.contributes.pages[0].entry, 'src/panel.tsx');
   assert.equal(manifest.contributes.pages[0].sidebar?.placement, 'primary');
