@@ -3,6 +3,7 @@
 // Stores profile at <ORCA_DESIGN_HOME>/voice/voice-profile.md with strict 0600 permissions.
 
 import { execFile } from 'node:child_process';
+import { resolveOrcaBin } from './workspace-resolver.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -302,7 +303,7 @@ function defaultExecOrca(orcaBin, args, timeout = 5000) {
  * Degrades gracefully when Orca CLI is missing, times out, or transcripts are unreadable.
  */
 export async function scanOrcaSessionsForVoice(wsRoot, opts = {}) {
-  const orcaBin = opts.orcaBin || process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca';
+  const orcaBin = opts.orcaBin || resolveOrcaBin();
   const execOrca = opts.execOrca || defaultExecOrca;
   const maxSessions = opts.maxSessions ?? 8;
   const minChars = opts.minChars ?? VOICE_SAMPLE_MIN_CHARS;
