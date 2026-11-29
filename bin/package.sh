@@ -1,135 +1,127 @@
 #!/usr/bin/env bash
-# Assemble clean, installable plugin folders for LKL-PMStudio and/or Orca and verify them.
-#
-# Usage:
-#   bin/package.sh                    # builds both pmstudio and orca targets (--target all)
-#   bin/package.sh --full             # same as --target all; kept for compatibility
-#   bin/package.sh --target pmstudio  # builds LKL-PMStudio package with contributes.pages
-#   bin/package.sh --target orca      # builds Orca compatible package (strips contributes.pages)
-#   bin/package.sh --target all       # builds both targets
+# Assemble a clean, installable plugin folder into dist/ and verify it (Plan B thin-shell < 8 MiB).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TARGET="all"
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --full)
-      TARGET="all"
-      shift
-      ;;
-    --target)
-      TARGET="${2:-}"
-      shift 2
-      ;;
-    *)
-      echo "usage: bin/package.sh [--full | --target pmstudio|orca|all]" >&2
-      exit 2
-      ;;
-  esac
-done
-
-case "$TARGET" in
-  pmstudio|orca|all) ;;
-  *)
-    echo "invalid --target: $TARGET (expected pmstudio|orca|all)" >&2
-    exit 2
-    ;;
-esac
-
-node tools/sync-gallery-page.mjs --check
-
-OUT_PMS="${PLUGIN_DIST_DIR:-../prototype-studio-dist}"
-OUT_ORCA="${PLUGIN_DIST_ORCA_DIR:-../prototype-studio-dist-orca}"
+OUT="${PLUGIN_DIST_DIR:-../prototype-studio-dist}"
 PUBLISHER="${PLUGIN_PUBLISHER:-hubo}"
 ORCA="${ORCA_CLI:-/Applications/Orca.app/Contents/Resources/bin/orca}"
-PMS="${PMS_CLI:-/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms}"
-SKIP_CLI="${ORCA_PACKAGE_SKIP_CLI:-0}"
 
-INCLUDE=(orca-plugin.json package.json LICENSE NOTICE.md README.md assets references src templates tools vendor)
+if [[ $# -gt 0 && "${1:-}" != "--full" ]]; then
+  echo "usage: bin/package.sh [--full]" >&2
+  exit 2
+fi
 
-build_target() {
-  local mode="$1"
-  local out="$2"
-  rm -rf "$out"
-  mkdir -p "$out"
-  rsync -a --exclude '.DS_Store' --exclude '__MACOSX' "${INCLUDE[@]}" "$out/"
+INCLUDE=(orca-plugin.json package.json LICENSE NOTICE.md README.md assets custom-types references src templates tools vendor)
 
-  python3 -I - "$out/orca-plugin.json" "$PUBLISHER" "$mode" <<'EOF'
+rm -rf "$OUT"
+mkdir -p "$OUT"
+rsync -a --exclude '.DS_Store' --exclude '__MACOSX' --exclude 'node_modules' "${INCLUDE[@]}" "$OUT/"
+
+# Installed plugins derive their key from <publisher>.<id>; dev mode must not carry it.
+python3 -I - "$OUT/orca-plugin.json" "$PUBLISHER" <<'EOF'
 import json, sys
-p, publisher, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+p, publisher = sys.argv[1], sys.argv[2]
 m = json.load(open(p))
 m["publisher"] = publisher
-if mode == "orca":
-    m.setdefault("engines", {})["orca"] = ">=1.4.248"
-    if isinstance(m.get("contributes"), dict):
-        m["contributes"].pop("pages", None)
 json.dump(m, open(p, "w"), indent=2, ensure_ascii=False)
 EOF
 
-  python3 -I - "$out" "$mode" <<'EOF'
+# Verify required runtime files, zero legacy/forbidden assets, zero forbidden licenses, and < 8 MiB size limit.
+python3 -I - "$OUT" <<'EOF'
 import json, pathlib, sys
+
 out = pathlib.Path(sys.argv[1])
-mode = sys.argv[2]
 manifest = json.loads((out / "orca-plugin.json").read_text())
+
 required = [
     manifest["main"],
+    "src/panel.tsx",
+    "src/workspace-resolver.mjs",
+    "src/columns-store.mjs",
+    "src/export-render.mjs",
+    "src/extra-types.mjs",
     "src/gallery-server.mjs",
-    "src/gallery-ui.mjs",
-    "src/builtin-library.mjs",
+    "src/runtime-manager.mjs",
     "src/post-guard.mjs",
     "src/skills-meta.mjs",
-    "src/workspace-guard.mjs",
+    "src/voice-store.mjs",
     "src/examples.json",
+    "src/vendor/harness-kit.mjs",
+    "src/vendor/harness-embed.mjs",
+    "vendor/runtime-manifest.json",
+    "vendor/LICENSE.open-artifact",
+    "vendor/NOTICE.open-artifact",
+    "vendor/humanizer-zh/LICENSE",
+    "vendor/humanizer-zh/SKILL.md",
+    "custom-types/social-cards/artifact-type.json",
+    "custom-types/social-cards/index.html",
+    "custom-types/long-page/artifact-type.json",
+    "custom-types/long-page/index.html",
     "tools/thumb.mjs",
+    "tools/vendor-open-artifact.mjs",
     "templates/starter.proto.html",
     "references/layouts.json",
+    manifest["icon"],
+    manifest["cover"]["path"],
 ]
-if mode == "pmstudio":
-    required.append("src/gallery-page.html")
-    for page in manifest.get("contributes", {}).get("pages", []):
-        if page.get("entry"):
-            required.append(page["entry"])
-for skill in ("claude-slides", "claude-design", "claude-design-system", "claude-dashboard", "claude-motion"):
-    required.append(f"vendor/baoyu-design/skills/{skill}/scripts/artifact.mjs")
-required += [manifest["icon"], manifest["cover"]["path"]]
 required += [s["path"] for s in manifest.get("screenshots", [])]
 missing = [p for p in required if not (out / p).is_file()]
 if missing:
-    print(f"[{mode}] dist missing runtime files: " + ", ".join(missing), file=sys.stderr)
+    print("dist missing runtime files: " + ", ".join(missing), file=sys.stderr)
     sys.exit(1)
-print(f"[{mode}] runtime files: OK ({len(required)} checked)")
+
+forbidden_paths = [
+    "vendor/open-artifact-runtime.tgz",
+    "vendor/baoyu-design",
+    "vendor/manifest.json",
+    "vendor-rewrites.json",
+    "tools/vendor-baoyu.mjs",
+    "node_modules",
+]
+for fp in forbidden_paths:
+    if (out / fp).exists():
+        print(f"dist contains forbidden asset: {fp}", file=sys.stderr)
+        sys.exit(1)
+
+for tgz in out.rglob("open-artifact-runtime.tgz"):
+    print(f"dist contains forbidden tarball: {tgz}", file=sys.stderr)
+    sys.exit(1)
+
+forbidden_terms = [
+    "LicenseRef-" + "Mixed",
+    "Anthro" + "pic's intellectual property",
+    "Anthro" + "pic",
+    "AG" + "PL",
+]
+total_bytes = 0
+for f in out.rglob("*"):
+    if not f.is_file():
+        continue
+    total_bytes += f.stat().st_size
+    if f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2", ".wasm"}:
+        continue
+    try:
+        txt = f.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        continue
+    for term in forbidden_terms:
+        if term in txt:
+            print(f"dist contains forbidden term {term!r} in {f.relative_to(out)}", file=sys.stderr)
+            sys.exit(1)
+
+max_bytes = 8 * 1024 * 1024
+print(f"runtime files: OK ({len(required)} checked), totalBytes={total_bytes} ({total_bytes / (1024 * 1024):.2f} MiB)")
+if total_bytes >= max_bytes:
+    print(f"dist size {total_bytes} exceeds 8 MiB limit ({max_bytes})", file=sys.stderr)
+    sys.exit(1)
 EOF
 
-  local cli_bin=""
-  if [[ "$mode" == "pmstudio" ]]; then
-    if [[ -x "$PMS" ]]; then
-      cli_bin="$PMS"
-    elif command -v pms >/dev/null 2>&1; then
-      cli_bin="$(command -v pms)"
-    fi
-  else
-    if [[ -x "$ORCA" ]]; then
-      cli_bin="$ORCA"
-    elif command -v orca >/dev/null 2>&1; then
-      cli_bin="$(command -v orca)"
-    fi
-  fi
-
-  if [[ "$SKIP_CLI" == "1" || -z "$cli_bin" ]]; then
-    echo "== [$mode] CLI validate skipped (SKIP_CLI=$SKIP_CLI, cli=${cli_bin:-none}) =="
-  else
-    echo "== [$mode] validate ($cli_bin) =="
-    "$cli_bin" plugin validate "$out" --json
-    echo "== [$mode] inspect ($cli_bin) =="
-    "$cli_bin" plugin inspect "$out" --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d.get("result",{}); print("pluginKey:", r.get("plugin",{}).get("pluginKey")); print("contentHash:", r.get("contentHash")); print("valid:", r.get("valid"))'
-  fi
-  du -sh "$out"
-  echo "[$mode] dist assembled at $out/"
-}
-
-if [[ "$TARGET" == "pmstudio" || "$TARGET" == "all" ]]; then
-  build_target "pmstudio" "$OUT_PMS"
-fi
-if [[ "$TARGET" == "orca" || "$TARGET" == "all" ]]; then
-  build_target "orca" "$OUT_ORCA"
-fi
+echo "== validate =="
+"$ORCA" plugin validate "$OUT" --json
+echo "== check =="
+"$ORCA" plugin check "$OUT" --json
+echo "== inspect =="
+"$ORCA" plugin inspect "$OUT" --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d.get("result",{}); print("pluginKey:", r.get("plugin",{}).get("pluginKey")); print("contentHash:", r.get("contentHash")); print("valid:", r.get("valid")); sys.exit(0 if r.get("valid") is True else 1)'
+du -sh "$OUT"
+echo "dist assembled at $OUT/ (outside the plugin tree so the dev hash stays stable)"
