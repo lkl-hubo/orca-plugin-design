@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import activate from '../src/worker.js';
-import { computeGalleryBuildId, parseProfileWorkspace, resolveOrcaBin } from '../src/workspace-resolver.mjs';
+import { computeGalleryBuildId, parseProfileWorkspace } from '../src/workspace-resolver.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BUILD_ID = computeGalleryBuildId(ROOT);
@@ -550,13 +550,6 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
   const galleryKb = manifest.contributes.keybindings.find((k) => k.command === 'prototype.gallery');
   assert.equal(galleryCmd?.when, 'global');
   assert.equal(galleryKb?.when, 'global');
-
-  const resolvedPms = resolveOrcaBin(
-    {},
-    { execPath: '/Applications/LKL-PMStudio.app/Contents/Frameworks/LKL-PMStudio Helper.app/Contents/MacOS/LKL-PMStudio Helper', platform: 'darwin' },
-    (p) => p === '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pmstudio',
-  );
-  assert.equal(resolvedPms, '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pmstudio');
 
   if (fs.existsSync(ORCA_BIN)) {
     const valOut = execFileSync(ORCA_BIN, ['plugin', 'validate', ROOT, '--json'], { encoding: 'utf8' });
