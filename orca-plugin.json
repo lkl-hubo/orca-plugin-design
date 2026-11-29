@@ -1,7 +1,7 @@
 {
   "manifestVersion": 2,
   "id": "prototype-studio",
-  "name": "Orca-Design",
+  "name": "设计中心",
   "version": "0.3.1",
   "execution": "trusted-worker",
   "main": "src/worker.js",
@@ -11,7 +11,7 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "Orca-Design 项目库：设计工具入口与作品卡片"
+    "alt": "设计中心 项目库：设计工具入口与作品卡片"
   },
   "screenshots": [
     {
@@ -64,7 +64,7 @@
     "panels": [
       {
         "id": "studio",
-        "title": "Orca-Design",
+        "title": "设计中心",
         "icon": "layers",
         "entry": "src/panel.tsx",
         "ui": "components"

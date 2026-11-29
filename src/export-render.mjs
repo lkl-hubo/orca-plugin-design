@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Offline headless Chromium CDP raster/PDF/ZIP exporter & standalone HTML renderer for Orca-Design custom types.
+// Offline headless Chromium CDP raster/PDF/ZIP exporter & standalone HTML renderer for 设计中心 custom types.
 
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync as fsExistsSync, mkdtempSync, openSync, readdirSync as fsReaddirSync, readFileSync, rmSync } from 'node:fs';

@@ -1,4 +1,4 @@
-// Orca-Design · 9 类 Open Artifact 作品元数据、旧 .design/ 映射与共享规范
+// 设计中心 · 9 类 Open Artifact 作品元数据、旧 .design/ 映射与共享规范
 
 export const LEGACY_TO_TYPE = {
   'claude-slides': 'slides',
@@ -370,7 +370,7 @@ const DS_EXAMPLE = {
   dirName: 'design-system-demo',
   files: {
     'project/design-system.json': '__INDEX__',
-    'project/README.md': '# 示例设计系统\n\n由 Orca-Design 创建的示例骨架。让工作区 agent 参考本目录继续完善。\n',
+    'project/README.md': '# 示例设计系统\n\n由 设计中心 创建的示例骨架。让工作区 agent 参考本目录继续完善。\n',
     'project/tokens.json': '{}',
   },
 };

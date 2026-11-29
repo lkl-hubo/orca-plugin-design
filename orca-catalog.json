@@ -1,6 +1,6 @@
 {
   "catalogVersion": 2,
-  "name": "Orca-Design",
+  "name": "设计中心",
   "owner": "hubo1989",
   "plugins": [
     {
@@ -8,9 +8,9 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/hubo1989/orca-plugin-design.git",
-        "ref": "main"
+        "ref": "lkl"
       },
-      "description": "Orca-Design — 9 类内置作品、自研 .oatype 模板（社媒卡片/长页排版）、专栏归组与 MIT 去 AI 味/语气档案工作台在一个项目库 Tab 中管理",
+      "description": "设计中心 — 9 类内置作品、自研 .oatype 模板（社媒卡片/长页排版）、专栏归组与 MIT 去 AI 味/语气档案工作台在一个项目库 Tab 中管理",
       "homepage": "https://github.com/hubo1989/orca-plugin-design",
       "categories": [
         "design",
@@ -23,11 +23,11 @@
           "contentHash": "bee2483dfc4c0c75f080545ea5497e3f943956ddc15c6abca2f2b028597bf94e",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.248",
-          "name": "Orca-Design",
+          "name": "设计中心",
           "contributes": [
             {
               "kind": "panels",
-              "name": "Orca-Design"
+              "name": "设计中心"
             },
             {
               "kind": "commands",

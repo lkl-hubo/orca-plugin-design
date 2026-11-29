@@ -8,7 +8,7 @@
     mode: 'faithful',
     theme: 'light',
     brandColor: '#2563EB',
-    author: 'Orca-Design',
+    author: '设计中心',
     date: '2026-11-26',
     lang: 'zh-Hans',
     summaryCard: {

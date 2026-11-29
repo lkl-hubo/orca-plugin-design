@@ -146,7 +146,7 @@ export default function StudioPanel() {
   return (
     <Stack gap="md">
       <Card
-        title="Orca-Design 项目库"
+        title="设计中心 项目库"
         description={ws.name ? `当前工作区：${ws.name}` : '在主对话区域管理与编辑设计作品'}
       >
         <Stack gap="sm">

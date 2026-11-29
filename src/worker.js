@@ -62,7 +62,7 @@ function writeJsonAtomic(filePath, data) {
 }
 
 export default async function activate(orca, deps = {}) {
-  orca.log('Orca-Design worker activating...');
+  orca.log('设计中心 worker activating...');
 
   const orcaBin = deps.orcaBin || resolveOrcaBin();
   const galleryPort = Number(deps.port || process.env.PORT) || 3480;
@@ -716,5 +716,5 @@ export default async function activate(orca, deps = {}) {
     ensureGalleryReady().catch(() => {});
   }
 
-  orca.log('Orca-Design worker activated successfully.');
+  orca.log('设计中心 worker activated successfully.');
 }

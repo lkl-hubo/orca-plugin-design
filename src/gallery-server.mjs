@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Orca-Design · 独立项目库服务（detached，固定 3480）
+// 设计中心 · 独立项目库服务（detached，固定 3480）
 // 职责：工作区作品懒扫描、旧 .design/ 兼容、Open Artifact Daemon Token 代理、同 Tab Shell 内嵌与运行时按需分发
 import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -697,7 +697,7 @@ async function ensureHarnessConnected() {
       harnessInstance = await createHarness({
         harness: 'orca-design',
         agentName: 'Agent',
-        profile: { title: 'Orca-Design', agentName: 'Agent', level: 'L1' },
+        profile: { title: '设计中心', agentName: 'Agent', level: 'L1' },
         embed: { origins: [`http://127.0.0.1:${PORT}`], mode: 'frame', remote: 'ask' },
         caps: { library: 'own' },
         runtime: { dir: rt.dir, version: rt.version, update: 'bundled' },
@@ -1313,7 +1313,7 @@ function seedBundledCustomContentIfMissing(norm, root, title) {
       brandColor: '#E8703A',
       theme: 'editorial-light',
       format: 'xhs-3-4',
-      author: '@Orca-Design',
+      author: '@设计中心',
       seriesTag: '',
       cards: [
         {
@@ -1334,7 +1334,7 @@ function seedBundledCustomContentIfMissing(norm, root, title) {
       mode: 'faithful',
       theme: 'light',
       brandColor: '#2563EB',
-      author: 'Orca-Design',
+      author: '设计中心',
       date: new Date().toISOString().slice(0, 10),
       lang: 'zh-Hans',
       sections: [
@@ -2077,7 +2077,7 @@ function galleryHtml(requestedLang = 'zh', requestedScheme = '') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${text('works')} · Orca-Design</title>
+<title>${text('works')} · 设计中心</title>
 <script>
 try {
   const requested = new URLSearchParams(location.search).get('lang');
@@ -2090,24 +2090,29 @@ try {
 html[data-i18n-pending] body { visibility: hidden; }
 :root {
   color-scheme: light dark;
-  --dsw-alias-bg-base: light-dark(#ffffff, #18181b);
-  --dsw-alias-bg-skeleton: light-dark(#f4f4f5, #27272a);
-  --dsw-alias-border-l1: light-dark(#e4e4e7, #3f3f46);
-  --dsw-alias-border-l2: light-dark(rgba(0,0,0,0.09), rgba(255,255,255,0.1));
-  --dsw-alias-interactive-bg-hover: light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.06));
-  --dsw-alias-label-primary: light-dark(#18181b, #f4f4f5);
-  --dsw-alias-label-secondary: light-dark(#52525b, #a1a1aa);
-  --dsw-alias-label-tertiary: light-dark(#71717a, #82828c);
-  --dsw-alias-label-caption: light-dark(#a1a1aa, #52525b);
-  --dsw-alias-state-business-primary: light-dark(#1d64f2, #3b82f6);
-  --dsw-alias-state-error-primary: light-dark(#dc2626, #ef4444);
+  --lk-cyan: #00b9f1;
+  --lk-deep: #0b3875;
+  --lk-ink: #102b46;
+  --lk-action: light-dark(#007fa8, #4fd1f5);
+  --lk-pale: light-dark(#e6f7fd, rgba(0, 185, 241, 0.14));
+  --dsw-alias-bg-base: light-dark(#f4f8fa, #0b131b);
+  --dsw-alias-bg-skeleton: light-dark(#e9f0f5, #192a38);
+  --dsw-alias-border-l1: light-dark(#cfdde6, #284052);
+  --dsw-alias-border-l2: light-dark(rgba(16, 43, 70, 0.09), rgba(224, 242, 254, 0.11));
+  --dsw-alias-interactive-bg-hover: light-dark(rgba(16, 43, 70, 0.055), rgba(224, 242, 254, 0.07));
+  --dsw-alias-label-primary: light-dark(#102b46, #eff6fa);
+  --dsw-alias-label-secondary: light-dark(#486173, #a8c0cf);
+  --dsw-alias-label-tertiary: light-dark(#647d8e, #7d98a9);
+  --dsw-alias-label-caption: light-dark(#8ba0ae, #577182);
+  --dsw-alias-state-business-primary: light-dark(#007fa8, #38c8f2);
+  --dsw-alias-state-error-primary: light-dark(#c53042, #f87185);
   --dsw-alias-state-warn-primary: light-dark(#d97706, #f59e0b);
-  --dsw-focus-ring-color: light-dark(#1d64f2, #3b82f6);
+  --dsw-focus-ring-color: light-dark(#007fa8, #38c8f2);
   --dsw-focus-ring-width: 2px;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   height: 100vh;
@@ -3975,7 +3980,7 @@ function renderRecipes() {
 }
 function renderAll() {
   document.documentElement.lang = locale();
-  document.title = t('works') + ' · Orca-Design';
+  document.title = t('works') + ' · 设计中心';
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
