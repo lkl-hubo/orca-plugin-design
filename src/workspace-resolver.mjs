@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveHostCli } from './skills-meta.mjs';
 
 const REMOTE_URI_RE = /^(?:ssh|vscode-remote|orca-remote|remote):\/\//i;
 
@@ -14,32 +15,15 @@ export function isRemoteIdentifier(raw) {
   return parts.length >= 3;
 }
 
-export function resolveOrcaBin(env = process.env, proc = process, existsSyncFn = fs.existsSync) {
-  const fromEnv = typeof env?.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : '';
-  if (fromEnv) return fromEnv;
-
-  const execPath = String(proc?.execPath || '');
-  const appIdx = execPath.indexOf('.app/Contents/');
-  if (appIdx !== -1) {
-    const appBase = execPath.slice(0, appIdx + '.app/Contents'.length);
-    const macCandidate = path.join(appBase, 'Resources', 'bin', 'orca');
-    if (existsSyncFn(macCandidate)) return macCandidate;
-  }
-
-  if (proc?.resourcesPath) {
-    const binName = proc.platform === 'win32'
-      ? 'orca.cmd'
-      : (proc.platform === 'linux' ? 'orca-ide' : 'orca');
-    const resCandidate = path.join(proc.resourcesPath, 'bin', binName);
-    if (existsSyncFn(resCandidate)) return resCandidate;
-  }
-
-  if (proc?.platform === 'darwin') {
-    const defaultMac = '/Applications/Orca.app/Contents/Resources/bin/orca';
-    if (existsSyncFn(defaultMac)) return defaultMac;
-  }
-
-  return 'orca';
+export function resolveOrcaBin(env = process.env, proc = process, existsSyncFn = fs.existsSync, pluginRoot) {
+  const resolvedPluginRoot = pluginRoot !== undefined ? pluginRoot : (proc === process ? undefined : '');
+  return resolveHostCli(resolvedPluginRoot, {
+    platform: proc?.platform ?? process.platform,
+    execPath: proc?.execPath ?? '',
+    resourcesPath: proc?.resourcesPath ?? '',
+    env,
+    existsSync: existsSyncFn,
+  });
 }
 
 export function computeGalleryBuildId(pluginRoot) {
