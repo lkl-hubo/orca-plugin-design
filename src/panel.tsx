@@ -35,6 +35,8 @@ const openingAtom = atom(false);
 const errorAtom = atom<string | null>(null);
 const wsInfoAtom = atom<WsInfo>({ name: '', root: '' });
 const itemsAtom = atom<ArtifactEntry[]>([]);
+let visibleAtomRef: PanelContext['visible'] | null = null;
+let lastVisible = false;
 
 async function refresh(): Promise<void> {
   try {
@@ -123,6 +125,8 @@ async function openArtifact(skill: string, root: string): Promise<void> {
 }
 
 export function setup(ctx: PanelContext): void {
+  visibleAtomRef = ctx.visible;
+  lastVisible = false;
   void refresh();
   ctx.subscriptions.push(
     on('workspace.changed', () => {
@@ -138,6 +142,16 @@ export function setup(ctx: PanelContext): void {
 }
 
 export default function StudioPanel() {
+  const isVisible = visibleAtomRef ? read(visibleAtomRef) : true;
+  if (isVisible && !lastVisible) {
+    lastVisible = true;
+    queueMicrotask(() => {
+      void openGallery();
+    });
+  } else if (!isVisible && lastVisible) {
+    lastVisible = false;
+  }
+
   const opening = read(openingAtom);
   const error = read(errorAtom);
   const ws = read(wsInfoAtom);

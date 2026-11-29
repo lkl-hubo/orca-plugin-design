@@ -22,21 +22,29 @@ export function resolveOrcaBin(env = process.env, proc = process, existsSyncFn =
   const appIdx = execPath.indexOf('.app/Contents/');
   if (appIdx !== -1) {
     const appBase = execPath.slice(0, appIdx + '.app/Contents'.length);
-    const macCandidate = path.join(appBase, 'Resources', 'bin', 'orca');
-    if (existsSyncFn(macCandidate)) return macCandidate;
+    for (const binName of ['pmstudio', 'pms', 'orca']) {
+      const macCandidate = path.join(appBase, 'Resources', 'bin', binName);
+      if (existsSyncFn(macCandidate)) return macCandidate;
+    }
   }
 
   if (proc?.resourcesPath) {
-    const binName = proc.platform === 'win32'
-      ? 'orca.cmd'
-      : (proc.platform === 'linux' ? 'orca-ide' : 'orca');
-    const resCandidate = path.join(proc.resourcesPath, 'bin', binName);
-    if (existsSyncFn(resCandidate)) return resCandidate;
+    const candidates = proc.platform === 'win32'
+      ? ['pmstudio.cmd', 'pms.cmd', 'orca.cmd']
+      : (proc.platform === 'linux' ? ['pmstudio', 'pms', 'orca-ide', 'orca'] : ['pmstudio', 'pms', 'orca']);
+    for (const binName of candidates) {
+      const resCandidate = path.join(proc.resourcesPath, 'bin', binName);
+      if (existsSyncFn(resCandidate)) return resCandidate;
+    }
   }
 
   if (proc?.platform === 'darwin') {
-    const defaultMac = '/Applications/Orca.app/Contents/Resources/bin/orca';
-    if (existsSyncFn(defaultMac)) return defaultMac;
+    for (const defaultMac of [
+      '/Applications/Orca.app/Contents/Resources/bin/orca',
+      '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pmstudio',
+    ]) {
+      if (existsSyncFn(defaultMac)) return defaultMac;
+    }
   }
 
   return 'orca';

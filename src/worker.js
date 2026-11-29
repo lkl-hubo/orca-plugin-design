@@ -22,11 +22,27 @@ const pluginRoot = path.dirname(path.dirname(__filename));
 const GALLERY_SCRIPT = path.join(pluginRoot, 'src', 'gallery-server.mjs');
 const EXPECTED_BUILD_ID = computeGalleryBuildId(pluginRoot);
 
-function installRoot() {
+function hostAppDirName(orcaBin = '') {
+  const hint = `${process.execPath || ''} ${process.resourcesPath || ''} ${orcaBin || ''}`.toLowerCase();
+  return hint.includes('pmstudio') || hint.includes('lkl-pmstudio') ? 'LKL-PMStudio' : 'orca';
+}
+
+function hostConfigParent(orcaBin = '') {
   const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'orca', 'plugins');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca', 'plugins');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca', 'plugins');
+  const appName = hostAppDirName(orcaBin);
+  if (process.platform === 'darwin') {
+    const preferred = path.join(home, 'Library', 'Application Support', appName);
+    if (appName === 'orca' || fs.existsSync(preferred)) return preferred;
+    return path.join(home, 'Library', 'Application Support', 'orca');
+  }
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), appName);
+  }
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), appName === 'LKL-PMStudio' ? 'lkl-pmstudio' : 'orca');
+}
+
+function installRoot(orcaBin = '') {
+  return path.join(hostConfigParent(orcaBin), 'plugins');
 }
 
 function isInstalledPluginPath(target) {
@@ -35,14 +51,8 @@ function isInstalledPluginPath(target) {
   return p === root || p.startsWith(root + path.sep);
 }
 
-function defaultProfileDbPath() {
-  const home = process.env.HOME || os.homedir();
-  const cfgParent = process.platform === 'darwin'
-    ? path.join(home, 'Library', 'Application Support', 'orca')
-    : (process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'orca')
-      : path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'orca'));
-  return process.env.ORCA_PROFILE_DB || path.join(cfgParent, 'profiles', 'local-default', 'profile-state.db');
+function defaultProfileDbPath(orcaBin = '') {
+  return process.env.ORCA_PROFILE_DB || path.join(hostConfigParent(orcaBin), 'profiles', 'local-default', 'profile-state.db');
 }
 
 function defaultRunCli(orcaBin, args, timeout = 3000) {
@@ -68,7 +78,7 @@ export default async function activate(orca, deps = {}) {
   const galleryPort = Number(deps.port || process.env.PORT) || 3480;
   const galleryUrl = `http://127.0.0.1:${galleryPort}/`;
   const stateFile = deps.stateFile || process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), 'prototype-studio-state.json');
-  const profileDbPath = deps.profileDbPath || defaultProfileDbPath();
+  const profileDbPath = deps.profileDbPath || defaultProfileDbPath(orcaBin);
 
   const fetchFn = deps.fetchFn || globalThis.fetch;
   const spawnFn = deps.spawnFn || spawn;
