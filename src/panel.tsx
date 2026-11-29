@@ -27,10 +27,10 @@ async function openGallery(): Promise<void> {
       | null
       | undefined;
     if (!res?.ok) {
-      set(errorAtom, String(res?.error || '打开项目库失败，请稍后重试'));
+      set(errorAtom, String(res?.error || '打开设计中心失败，请稍后重试'));
     }
   } catch (err) {
-    set(errorAtom, String((err as Error)?.message || err || '打开项目库失败'));
+    set(errorAtom, String((err as Error)?.message || err || '打开设计中心失败'));
   } finally {
     set(openingAtom, false);
   }
@@ -64,7 +64,7 @@ export default function StudioPanel() {
   if (error) {
     return (
       <Stack gap="md">
-        <Callout tone="danger" title="无法打开项目库" icon="error">
+        <Callout tone="danger" title="无法打开设计中心" icon="error">
           <Stack gap="sm">
             <Text size="sm">{error}</Text>
             <Row gap="sm" align="center">
@@ -87,9 +87,9 @@ export default function StudioPanel() {
 
   return (
     <Row gap="sm" align="center">
-      <Spinner label="正在打开项目库" labelHidden />
+      <Spinner label="正在打开设计中心" labelHidden />
       <Text size="sm" tone="muted">
-        正在打开项目库…
+        正在打开设计中心…
       </Text>
     </Row>
   );
