@@ -1,6 +1,6 @@
-# Lakala-Design-Plugin
+# 设计中心
 
-![Lakala-Design-Plugin 项目库](assets/cover.png)
+![设计中心 项目库](assets/cover.png)
 
 把 Anthropic 风格的设计工具链带进 Orca 与 LKL-PMStudio 工作区：**幻灯片、设计、设计系统、看板、动效**五类设计资产全流程闭环管理。状态栏一个图标（或 `Mod+Alt+P`，PMStudio 左侧边栏一键触达）即可秒级拉起项目库，库内直接创建、打开编辑、同步重命名、安全删除与 10 秒撤销恢复，编辑器在同 Tab 内无缝切换。
 
@@ -70,7 +70,7 @@ flowchart TD
    - **如何操作**：直接点击弹窗中的 **批准（Approve）** 或 **允许** 按钮。
    > **说明**：停留在 `approval_required` 是 Orca 的安全机制，属于正常的权限确认环节，绝非安装失败。
 5. **看到什么算成功**：
-   - 插件列表出现 `Lakala-Design-Plugin` 条目；
+   - 插件列表出现 `设计中心` 条目；
    - 状态为已启用（开关为蓝色开启状态）；
    - 版本号明确显示为 **`0.2.1`**。
 
