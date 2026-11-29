@@ -9,10 +9,17 @@ import { fileURLToPath } from 'node:url';
 const __metaFilename = fileURLToPath(import.meta.url);
 const __defaultPluginRoot = path.dirname(path.dirname(__metaFilename));
 
-export function detectHostAppFolder(pluginRoot = __defaultPluginRoot) {
-  const exec = String(process.execPath || '');
-  const root = String(pluginRoot || '');
-  if (/lkl-pmstudio/i.test(exec) || /lkl-pmstudio/i.test(root)) return 'LKL-PMStudio';
+export function detectHostAppFolder(
+  pluginRoot = __defaultPluginRoot,
+  { execPath = process.execPath || '', resourcesPath = process.resourcesPath || '', env = process.env } = {}
+) {
+  const safeEnv = env || {};
+  const cliEnv = String(safeEnv.ORCA_CLI_COMMAND || '').trim();
+  const userDataEnv = String(safeEnv.ORCA_USER_DATA || '').trim();
+  const target = [execPath, resourcesPath, pluginRoot, userDataEnv, cliEnv].join('\n');
+  if (/lkl-pmstudio|pmstudio/i.test(target) || /(?:^|[\\/])pms(?:-dev)?(?:\.cmd|\.exe)?$/i.test(cliEnv)) {
+    return 'LKL-PMStudio';
+  }
   return 'orca';
 }
 
@@ -70,50 +77,133 @@ export function resolveProfileDb(pluginRoot = __defaultPluginRoot) {
   return defaultDb;
 }
 
-export function resolveHostCli(pluginRoot = __defaultPluginRoot) {
-  const envSet = process.env.ORCA_CLI_COMMAND?.trim();
+export function resolveHostCli(
+  pluginRoot = __defaultPluginRoot,
+  {
+    platform = process.platform,
+    execPath = process.execPath || '',
+    resourcesPath = process.resourcesPath || '',
+    env = process.env,
+    existsSync = fs.existsSync,
+  } = {}
+) {
+  const safeEnv = env || {};
+  const envSet = String(safeEnv.ORCA_CLI_COMMAND || '').trim();
   if (envSet) return envSet;
 
-  const exec = String(process.execPath || '');
-  const isPms = detectHostAppFolder(pluginRoot) === 'LKL-PMStudio';
-  const binNames = process.platform === 'win32'
-    ? (isPms ? ['pms.cmd', 'pms.exe', 'orca.cmd', 'orca.exe'] : ['orca.cmd', 'orca.exe', 'pms.cmd', 'pms.exe'])
-    : (isPms ? ['pms', 'orca'] : ['orca', 'pms']);
+  const exec = String(execPath || '').trim();
+  const resPath = String(resourcesPath || '').trim();
+  const isPms = detectHostAppFolder(pluginRoot, { execPath: exec, resourcesPath: resPath, env: safeEnv }) === 'LKL-PMStudio';
+  const binNames = platform === 'win32'
+    ? (isPms ? ['pms.cmd', 'pms.exe', 'pms-dev.cmd', 'orca.cmd', 'orca.exe'] : ['orca.cmd', 'orca.exe', 'pms.cmd', 'pms.exe'])
+    : platform === 'linux'
+      ? (isPms ? ['pms', 'pms-dev', 'orca-ide', 'orca'] : ['orca-ide', 'orca', 'pms'])
+      : (isPms ? ['pms', 'pms-dev', 'orca'] : ['orca', 'pms']);
 
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const home = String(safeEnv.HOME || safeEnv.USERPROFILE || (env === process.env ? os.homedir() : '')).trim();
   const candidates = [];
-  if (process.platform === 'darwin') {
+  const seen = new Set();
+  const pushCandidate = (candidate) => {
+    if (!candidate || seen.has(candidate)) return;
+    seen.add(candidate);
+    candidates.push(candidate);
+  };
+
+  if (resPath) {
+    for (const name of binNames) {
+      pushCandidate(pathApi.join(resPath, 'bin', name));
+    }
+  }
+
+  if (platform === 'darwin') {
     const appMatch = exec.match(/^(.+?\.app)\/Contents\//);
     if (appMatch) {
       for (const name of binNames) {
-        candidates.push(path.join(appMatch[1], 'Contents', 'Resources', 'bin', name));
+        pushCandidate(pathApi.join(appMatch[1], 'Contents', 'Resources', 'bin', name));
       }
     }
-    if (isPms) {
-      candidates.push(
-        '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms',
-        '/Applications/LKL-PMStudio.app/Contents/Resources/bin/orca',
-      );
-    }
-    candidates.push(
-      '/Applications/Orca.app/Contents/Resources/bin/orca',
-      '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms',
-    );
-  } else if (process.platform === 'win32' && exec) {
-    const exeDir = path.dirname(exec);
-    for (const base of [exeDir, path.dirname(exeDir)]) {
+    const pmsApps = [
+      '/Applications/LKL-PMStudio.app',
+      ...(home ? [pathApi.join(home, 'Applications', 'LKL-PMStudio.app')] : []),
+    ];
+    const orcaApps = [
+      '/Applications/Orca.app',
+      ...(home ? [pathApi.join(home, 'Applications', 'Orca.app')] : []),
+    ];
+    const orderedApps = isPms ? [...pmsApps, ...orcaApps] : [...orcaApps, ...pmsApps];
+    for (const appDir of orderedApps) {
       for (const name of binNames) {
-        candidates.push(path.join(base, 'resources', 'bin', name));
-        candidates.push(path.join(base, name));
+        pushCandidate(pathApi.join(appDir, 'Contents', 'Resources', 'bin', name));
+      }
+    }
+  } else if (platform === 'win32') {
+    if (exec) {
+      const exeDir = pathApi.dirname(exec);
+      for (const base of [exeDir, pathApi.dirname(exeDir)]) {
+        for (const name of binNames) {
+          pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+          pushCandidate(pathApi.join(base, name));
+        }
+      }
+    }
+    const localAppData = String(safeEnv.LOCALAPPDATA || '').trim();
+    const programFiles = String(safeEnv.ProgramFiles || safeEnv.PROGRAMFILES || '').trim();
+    const pmsBases = [
+      ...(localAppData ? [pathApi.join(localAppData, 'Programs', 'LKL-PMStudio')] : []),
+      ...(programFiles ? [pathApi.join(programFiles, 'LKL-PMStudio')] : []),
+    ];
+    const orcaBases = [
+      ...(localAppData ? [pathApi.join(localAppData, 'Programs', 'Orca')] : []),
+      ...(programFiles ? [pathApi.join(programFiles, 'Orca')] : []),
+    ];
+    const orderedBases = isPms ? [...pmsBases, ...orcaBases] : [...orcaBases, ...pmsBases];
+    for (const base of orderedBases) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+      }
+    }
+  } else if (platform === 'linux') {
+    if (exec) {
+      const exeDir = pathApi.dirname(exec);
+      for (const base of [exeDir, pathApi.dirname(exeDir)]) {
+        for (const name of binNames) {
+          pushCandidate(pathApi.join(base, 'resources', 'bin', name));
+          pushCandidate(pathApi.join(base, 'bin', name));
+        }
+      }
+    }
+    const appDir = String(safeEnv.APPDIR || '').trim();
+    if (appDir) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(appDir, 'resources', 'bin', name));
+      }
+    }
+    const pmsDirs = [
+      '/opt/LKL-PMStudio/resources/bin',
+      '/usr/lib/lkl-pmstudio/resources/bin',
+    ];
+    const orcaDirs = [
+      '/opt/Orca/resources/bin',
+      '/usr/lib/orca/resources/bin',
+    ];
+    const userDirs = home ? [pathApi.join(home, '.local', 'bin')] : [];
+    const orderedDirs = isPms
+      ? [...pmsDirs, ...userDirs, ...orcaDirs]
+      : [...orcaDirs, ...userDirs, ...pmsDirs];
+    for (const dir of orderedDirs) {
+      for (const name of binNames) {
+        pushCandidate(pathApi.join(dir, name));
       }
     }
   }
 
   for (const c of candidates) {
     try {
-      if (fs.existsSync(c)) return c;
+      if (existsSync(c)) return c;
     } catch {}
   }
-  return isPms ? 'pms' : 'orca';
+  return binNames[0];
 }
 
 export function computeGalleryBuildId(pluginRoot = __defaultPluginRoot) {
