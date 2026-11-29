@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "prototype-studio",
   "name": "设计中心",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "execution": "trusted-worker",
   "main": "src/worker.js",
   "description": "Design projects in Orca powered by Open Artifact: 9 built-in artifact types, custom .oatype support, and legacy .design/ compatibility in one gallery tab.",
