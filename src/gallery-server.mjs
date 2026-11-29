@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lakala-Design-Plugin · 独立项目库服务（detached，固定 3480）
+// 设计中心 · 独立项目库服务（detached，固定 3480）
 import { execFile, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';

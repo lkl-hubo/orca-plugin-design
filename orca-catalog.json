@@ -1,6 +1,6 @@
 {
   "catalogVersion": 2,
-  "name": "Lakala-Design-Plugin",
+  "name": "设计中心",
   "owner": "hubo1989",
   "plugins": [
     {
@@ -10,7 +10,7 @@
         "url": "https://github.com/hubo1989/orca-plugin-design.git",
         "ref": "main"
       },
-      "description": "Lakala-Design-Plugin — 五类设计作品（幻灯片/设计/设计系统/看板/动效）在一个项目库 Tab 中管理",
+      "description": "设计中心 — 五类设计作品（幻灯片/设计/设计系统/看板/动效）在一个项目库 Tab 中管理",
       "homepage": "https://github.com/hubo1989/orca-plugin-design",
       "categories": [
         "design",
@@ -23,7 +23,7 @@
           "contentHash": "e1d25ce30a7eb9f3d9729671d7c7216acfb9be5aa89aad76f3f8d4521c9f1b05",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.248",
-          "name": "Orca-Design",
+          "name": "设计中心",
           "contributes": [
             {
               "kind": "commands",
