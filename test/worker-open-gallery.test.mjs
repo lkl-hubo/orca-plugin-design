@@ -12,7 +12,8 @@ import { computeGalleryBuildId, parseProfileWorkspace } from '../src/workspace-r
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BUILD_ID = computeGalleryBuildId(ROOT);
-const ORCA_BIN = process.env.ORCA_CLI_COMMAND || '/Applications/Orca.app/Contents/Resources/bin/orca';
+const PMSTUDIO_BIN = '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pmstudio';
+const ORCA_BIN = process.env.ORCA_CLI_COMMAND || (fs.existsSync(PMSTUDIO_BIN) ? PMSTUDIO_BIN : '/Applications/Orca.app/Contents/Resources/bin/orca');
 
 function createMockOrca(extra = {}) {
   const commands = new Map();
@@ -534,13 +535,16 @@ test('5. Folder Workspace 正常解析 + 三段式远程工作区拦截且失败
   }
 });
 
-test('6. Manifest 与侧边栏面板校验：含 panels[0]、无 statusBarItems，且 orca validate/check 通过', () => {
+test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItems，且 pmstudio validate/check 通过', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'orca-plugin.json'), 'utf8'));
   assert.equal(manifest.contributes.statusBarItems, undefined, 'statusBarItems must be removed');
-  assert.ok(Array.isArray(manifest.contributes.panels) && manifest.contributes.panels.length >= 1);
-  assert.equal(manifest.contributes.panels[0].id, 'studio');
-  assert.equal(manifest.contributes.panels[0].ui, 'components');
-  assert.equal(manifest.contributes.panels[0].entry, 'src/panel.tsx');
+  assert.equal(manifest.contributes.panels, undefined, 'panels must be replaced by left-sidebar pages');
+  assert.ok(Array.isArray(manifest.contributes.pages) && manifest.contributes.pages.length >= 1);
+  assert.equal(manifest.contributes.pages[0].id, 'studio');
+  assert.equal(manifest.contributes.pages[0].ui, 'components');
+  assert.equal(manifest.contributes.pages[0].entry, 'src/panel.tsx');
+  assert.equal(manifest.contributes.pages[0].sidebar?.placement, 'primary');
+  assert.equal(manifest.contributes.pages[0].layout, 'split-with-workspaces');
 
   const galleryCmd = manifest.contributes.commands.find((c) => c.id === 'prototype.gallery');
   const galleryKb = manifest.contributes.keybindings.find((k) => k.command === 'prototype.gallery');
@@ -550,10 +554,10 @@ test('6. Manifest 与侧边栏面板校验：含 panels[0]、无 statusBarItems�
   if (fs.existsSync(ORCA_BIN)) {
     const valOut = execFileSync(ORCA_BIN, ['plugin', 'validate', ROOT, '--json'], { encoding: 'utf8' });
     const valJson = JSON.parse(valOut);
-    assert.equal(valJson.ok, true, `orca plugin validate failed: ${valOut}`);
+    assert.equal(valJson.ok, true, `plugin validate failed: ${valOut}`);
 
     const chkOut = execFileSync(ORCA_BIN, ['plugin', 'check', ROOT, '--json'], { encoding: 'utf8' });
     const chkJson = JSON.parse(chkOut);
-    assert.equal(chkJson.ok, true, `orca plugin check failed: ${chkOut}`);
+    assert.equal(chkJson.ok, true, `plugin check failed: ${chkOut}`);
   }
 });
