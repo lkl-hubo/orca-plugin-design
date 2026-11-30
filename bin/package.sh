@@ -5,14 +5,18 @@ cd "$(dirname "$0")/.."
 
 OUT="${PLUGIN_DIST_DIR:-../prototype-studio-dist}"
 PUBLISHER="${PLUGIN_PUBLISHER:-hubo}"
-ORCA="${ORCA_CLI:-/Applications/Orca.app/Contents/Resources/bin/orca}"
+DEFAULT_ORCA="/Applications/Orca.app/Contents/Resources/bin/orca"
+if [[ -x "/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms" ]]; then
+  DEFAULT_ORCA="/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms"
+fi
+ORCA="${ORCA_CLI:-$DEFAULT_ORCA}"
 
 if [[ $# -gt 0 && "${1:-}" != "--full" ]]; then
   echo "usage: bin/package.sh [--full]" >&2
   exit 2
 fi
 
-INCLUDE=(orca-plugin.json package.json LICENSE NOTICE.md README.md assets custom-types references src templates tools vendor)
+INCLUDE=(orca-plugin.json package.json LICENSE NOTICE.md README.md assets custom-types references src templates tools ui vendor)
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -36,11 +40,15 @@ manifest = json.loads((out / "orca-plugin.json").read_text())
 
 required = [
     manifest["main"],
-    "src/panel.tsx",
+    "ui/gallery.html",
+    "ui/gallery.css",
+    "ui/transport.js",
+    "ui/gallery.js",
     "src/workspace-resolver.mjs",
     "src/columns-store.mjs",
     "src/export-render.mjs",
     "src/extra-types.mjs",
+    "src/gallery-actions.mjs",
     "src/gallery-server.mjs",
     "src/runtime-manager.mjs",
     "src/post-guard.mjs",

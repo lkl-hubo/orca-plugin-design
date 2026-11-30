@@ -13,7 +13,8 @@ import {
   buildHostCliEnv,
   listHostInstallRoots,
 } from './skills-meta.mjs';
-import { ensureRuntime, getRuntimeStatus } from './runtime-manager.mjs';
+import { ensureRuntime, getRuntimeStatus, onRuntimeProgress } from './runtime-manager.mjs';
+import { createGalleryActions, setGalleryRuntimeContext } from './gallery-actions.mjs';
 import { syncBundledExtraTypes } from './extra-types.mjs';
 import {
   resolveOrcaBin,
@@ -25,6 +26,7 @@ const __filename = fileURLToPath(import.meta.url);
 const pluginRoot = path.dirname(path.dirname(__filename));
 const GALLERY_SCRIPT = path.join(pluginRoot, 'src', 'gallery-server.mjs');
 const EXPECTED_BUILD_ID = computeGalleryBuildId(pluginRoot);
+let activeRuntimeProgressUnsub = null;
 
 function isInstalledPluginPath(target, userDataPath = '') {
   const p = path.resolve(String(target || ''));
@@ -77,6 +79,8 @@ export default async function activate(orca, deps = {}) {
   const runCli = deps.runCli || ((args, timeout) => defaultRunCli(orcaBin, args, timeout, cliEnv));
   const checkInstalledPluginDir = (p) => isInstalledPluginPath(p, userDataPath);
 
+  setGalleryRuntimeContext({ stateFile, profileDbPath, orcaBin, cliEnv, runCli });
+
   const safeHandler = (id, fn) => async (input) => {
     try {
       return await fn(input);
@@ -98,6 +102,7 @@ export default async function activate(orca, deps = {}) {
   let cachedWorkspaceKey = '';
   let galleryOpenInFlight = null;
   let galleryReadyPromise = null;
+  let workspaceResolveInFlight = null;
   let lastGalleryOpenAt = 0;
   let lastGalleryWsKey = '';
 
@@ -110,11 +115,12 @@ export default async function activate(orca, deps = {}) {
           selector: wsRes.selector,
           updatedAt: Date.now(),
         });
-      } else if (wsRes?.code === 'REMOTE_WORKSPACE') {
+      } else if (wsRes?.code === 'REMOTE_WORKSPACE' || wsRes?.code === 'PLUGIN_INSTALL_DIR' || wsRes?.unresolved) {
         writeJsonAtomic(stateFile, {
           workspaceRoot: '',
           workspaceName: '',
-          isRemote: true,
+          isRemote: wsRes?.code === 'REMOTE_WORKSPACE',
+          unresolved: true,
           updatedAt: Date.now(),
         });
       }
@@ -126,18 +132,22 @@ export default async function activate(orca, deps = {}) {
   async function resolveAndSyncWorkspace(overridePath) {
     if (overridePath) {
       if (!fs.existsSync(overridePath) || !fs.statSync(overridePath).isDirectory()) {
-        return {
+        const remoteErr = {
           ok: false,
           code: 'REMOTE_WORKSPACE',
           error: `远程/本机不可见的工作区暂不支持项目库（仅支持本机工作区）：${overridePath}`,
         };
+        syncStateFile(remoteErr);
+        return remoteErr;
       }
       if (checkInstalledPluginDir(overridePath)) {
-        return {
+        const pluginErr = {
           ok: false,
           code: 'PLUGIN_INSTALL_DIR',
           error: '当前工作区是 Orca 插件安装路径，请切换到其他工作区使用项目库',
         };
+        syncStateFile(pluginErr);
+        return pluginErr;
       }
       const nextKey = `path:${overridePath}`;
       if (cachedWorkspaceKey !== nextKey) {
@@ -148,6 +158,68 @@ export default async function activate(orca, deps = {}) {
       workspaceName = path.basename(overridePath);
       workspaceSelector = nextKey;
       workspaceWorktreeId = '';
+      const wsRes = {
+        ok: true,
+        workspaceRoot,
+        workspaceName,
+        selector: workspaceSelector,
+        worktreeId: workspaceWorktreeId,
+      };
+      syncStateFile(wsRes);
+      return wsRes;
+    }
+
+    if (workspaceResolveInFlight) return workspaceResolveInFlight;
+
+    workspaceResolveInFlight = (async () => {
+      const res = await resolveActiveWorkspace({
+        runOrcaCli: (args) => runCli(args, 3000),
+        listWorkspaces: async () => {
+          const listed = await orca.host.call('workspace.list').catch(() => null);
+          openedWorkspaces = listed?.workspaces || listed?.result?.workspaces || [];
+          return listed;
+        },
+        readContext: () => orca.host.call('workspace.readContext').catch(() => null),
+        profileDbPath,
+        execFileSyncFn,
+        isInstalledPluginPathFn: checkInstalledPluginDir,
+      });
+
+      const hadWorkspace = Boolean(workspaceRoot);
+      if (res.ok) {
+        const nextKey = res.selector || res.workspaceRoot;
+        if (cachedWorkspaceKey !== nextKey) {
+          cachedGalleryPageId = null;
+          cachedWorkspaceKey = nextKey;
+        }
+        workspaceRoot = res.workspaceRoot;
+        workspaceName = res.workspaceName;
+        workspaceSelector = res.selector;
+        workspaceWorktreeId = String(res.worktreeId || '');
+        syncStateFile(res);
+      } else {
+        cachedGalleryPageId = null;
+        cachedWorkspaceKey = '';
+        workspaceRoot = '';
+        workspaceName = '';
+        workspaceSelector = '';
+        workspaceWorktreeId = '';
+        if (res.code === 'REMOTE_WORKSPACE' || res.code === 'PLUGIN_INSTALL_DIR' || hadWorkspace) {
+          syncStateFile({ ...res, unresolved: true });
+        }
+      }
+      return res;
+    })();
+
+    try {
+      return await workspaceResolveInFlight;
+    } finally {
+      workspaceResolveInFlight = null;
+    }
+  }
+
+  async function ensureWorkspaceSynced() {
+    if (workspaceRoot) {
       return {
         ok: true,
         workspaceRoot,
@@ -156,41 +228,7 @@ export default async function activate(orca, deps = {}) {
         worktreeId: workspaceWorktreeId,
       };
     }
-
-    const res = await resolveActiveWorkspace({
-      runOrcaCli: (args) => runCli(args, 3000),
-      listWorkspaces: async () => {
-        const listed = await orca.host.call('workspace.list').catch(() => null);
-        openedWorkspaces = listed?.workspaces || listed?.result?.workspaces || [];
-        return listed;
-      },
-      readContext: () => orca.host.call('workspace.readContext').catch(() => null),
-      profileDbPath,
-      execFileSyncFn,
-      isInstalledPluginPathFn: checkInstalledPluginDir,
-    });
-
-    if (res.ok) {
-      const nextKey = res.selector || res.workspaceRoot;
-      if (cachedWorkspaceKey !== nextKey) {
-        cachedGalleryPageId = null;
-        cachedWorkspaceKey = nextKey;
-      }
-      workspaceRoot = res.workspaceRoot;
-      workspaceName = res.workspaceName;
-      workspaceSelector = res.selector;
-      workspaceWorktreeId = String(res.worktreeId || '');
-      syncStateFile(res);
-    } else {
-      cachedGalleryPageId = null;
-      cachedWorkspaceKey = '';
-      workspaceRoot = '';
-      workspaceName = '';
-      workspaceSelector = '';
-      workspaceWorktreeId = '';
-      if (res.code === 'REMOTE_WORKSPACE') syncStateFile(res);
-    }
-    return res;
+    return resolveAndSyncWorkspace();
   }
 
   function galleryLoading(on) {
@@ -390,29 +428,6 @@ export default async function activate(orca, deps = {}) {
     } finally {
       galleryReadyPromise = null;
     }
-  }
-
-  async function callGalleryPost(route, payload) {
-    const ready = await ensureGalleryReady();
-    if (!ready.ok) return ready;
-    for (let i = 0; i < 8; i++) {
-      try {
-        const r = await fetchFn(`${galleryUrl}${route.replace(/^\//, '')}`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            origin: `http://127.0.0.1:${galleryPort}`,
-            host: `127.0.0.1:${galleryPort}`,
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(10000),
-        });
-        return await r.json();
-      } catch {
-        await new Promise((res) => setTimeout(res, 200));
-      }
-    }
-    return { ok: false, error: '项目库服务请求超时，请稍后重试' };
   }
 
   function parseJsonSafe(raw) {
@@ -664,46 +679,46 @@ export default async function activate(orca, deps = {}) {
     return bySkill;
   }
 
+  const galleryActions = createGalleryActions({
+    stateFile,
+    profileDbPath,
+    orcaBin,
+    cliEnv,
+    runCli,
+    galleryUrl,
+    resolveWorkspace: resolveAndSyncWorkspace,
+    ensureWorkspaceSynced,
+    openOrRevealMainTab,
+    focusWorkspaceView,
+  });
+
+  async function openGalleryEntry() {
+    if (typeof orca.host?.call === 'function') {
+      try {
+        const navRes = await orca.host.call('navigation.openPage', { pageId: 'studio' });
+        if (navRes?.opened === true || navRes?.result?.opened === true) {
+          return { ok: true, mode: 'native-page', pageId: 'studio' };
+        }
+      } catch {
+        // Fallback to browser-tab gallery when host lacks navigation.openPage
+      }
+    }
+    return openGalleryTab();
+  }
+
   async function openSkillEditor(skillId, rootInput, wsPath) {
-    const wsRes = await resolveAndSyncWorkspace(wsPath);
-    if (!wsRes.ok) return { ok: false, code: wsRes.code, error: wsRes.error };
-
-    const norm = normalizeTypeId(skillId);
-    let root = rootInput;
-    if (!root) {
-      const roots = (scanDesignProjects(wsRes.workspaceRoot)[norm]) || [];
-      if (roots.length === 0) {
-        return { ok: false, error: `no ${norm} project found under ${wsRes.workspaceRoot || '(no workspace)'}` };
-      }
-      root = roots[0].root;
-    }
-
-    const r = await callGalleryPost('/api/open', { skill: norm, root });
-    if (!r.ok) return r;
-
-    const rawLink = r.pageUrl || r.url;
-    if (rawLink) {
-      const fullUrl = new URL(rawLink, galleryUrl).toString();
-      const tabRes = await openOrRevealMainTab(fullUrl, wsRes);
-      if (!tabRes.ok) {
-        orca.log(`Browser tab create failed: ${tabRes.error}`);
-        return { ok: false, url: fullUrl, error: tabRes.error, tabError: tabRes.error };
-      }
-      await focusWorkspaceView(wsRes);
-      return { ok: true, url: fullUrl, pageId: tabRes.pageId, reused: Boolean(tabRes.reused) };
-    }
-    return r;
+    return galleryActions.open({ skill: skillId, root: rootInput, wsPath });
   }
 
   async function createExample(skillId, nameInput, wsPath) {
-    const wsRes = await resolveAndSyncWorkspace(wsPath);
-    if (!wsRes.ok) return { ok: false, code: wsRes.code, error: wsRes.error };
-    const norm = normalizeTypeId(skillId);
-    return callGalleryPost('/api/create', { skill: norm, name: nameInput });
+    return galleryActions.create({ skill: normalizeTypeId(skillId), name: nameInput, wsPath });
   }
 
   // 1. 激活顶部同步注册全部命令、面板 Handler 与事件监听（严禁阻塞于 await 之后）
   if (orca.panels?.handle) {
+    for (const [method, fn] of Object.entries(galleryActions.methods)) {
+      handle(method, fn);
+    }
     handle('studio.status', async () => {
       const wsRes = await resolveAndSyncWorkspace();
       return {
@@ -715,7 +730,7 @@ export default async function activate(orca, deps = {}) {
         workspaces: openedWorkspaces.map((w) => ({ name: w.name, path: w.path, kind: w.kind, branch: w.branch })),
       };
     });
-    handle('studio.gallery.open', async () => openGalleryTab());
+    handle('studio.gallery.open', async () => openGalleryEntry());
     handle('studio.restart', async () => {
       try {
         const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'orca-plugin.json'), 'utf8'));
@@ -744,10 +759,15 @@ export default async function activate(orca, deps = {}) {
     });
     handle('studio.skill.open', async (input) => openSkillEditor(input?.skill, input?.root, input?.wsPath));
     handle('studio.skill.create', async (input) => createExample(input?.skill, input?.name, input?.wsPath));
-    handle('studio.skill.rename', async (input) => callGalleryPost('/api/rename', { skill: input?.skill, root: input?.root, name: input?.name }));
+    handle('studio.skill.rename', async (input) => galleryActions.rename({
+      skill: input?.skill,
+      root: input?.root,
+      name: input?.name,
+      newRoot: input?.newRoot,
+    }));
     handle('studio.skill.remove', async (input) => {
       if (input?.confirm !== true) return { ok: false, error: '需要二次确认' };
-      return callGalleryPost('/api/delete', { root: input?.root, moveFolder: input?.moveFolder === true });
+      return galleryActions.delete({ root: input?.root, moveFolder: input?.moveFolder === true });
     });
   }
 
@@ -756,7 +776,14 @@ export default async function activate(orca, deps = {}) {
       reg(`prototype.skill.${s.legacyId}`, async () => openSkillEditor(s.id, ''));
     }
   }
-  reg('prototype.gallery', async () => openGalleryTab());
+  reg('prototype.gallery', async () => openGalleryEntry());
+
+  activeRuntimeProgressUnsub?.();
+  activeRuntimeProgressUnsub = onRuntimeProgress((ev) => {
+    try {
+      orca.panels?.post?.('gallery.runtime.progress', ev);
+    } catch { /* ignore */ }
+  });
 
   if (orca.events?.on) {
     orca.events.on('agent.status.changed', () => {
@@ -765,7 +792,14 @@ export default async function activate(orca, deps = {}) {
     orca.events.on('workspace.changed', async () => {
       cachedGalleryPageId = null;
       cachedWorkspaceKey = '';
-      await resolveAndSyncWorkspace().catch(() => {});
+      const wsRes = await resolveAndSyncWorkspace().catch((err) => ({
+        ok: false,
+        error: String(err?.message || err || 'workspace resolve failed'),
+      }));
+      if (!wsRes.ok) syncStateFile({ ...wsRes, unresolved: true });
+      try {
+        orca.panels?.post?.('gallery.workspace.changed', wsRes);
+      } catch { /* ignore */ }
     });
   }
 
@@ -790,7 +824,6 @@ export default async function activate(orca, deps = {}) {
       if (r.ok) orca.log(`Open Artifact runtime ready (${r.version}, source=${r.source}, reused=${r.reused})`);
       else orca.log(`Open Artifact runtime prewarm deferred: ${r.error}`);
     }).catch((e) => orca.log(`Runtime prewarm error: ${e.message}`));
-    ensureGalleryReady().catch(() => {});
   }
 
   orca.log('设计中心 worker activated successfully.');
