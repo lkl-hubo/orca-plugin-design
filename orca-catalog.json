@@ -19,8 +19,8 @@
       "releases": [
         {
           "version": "0.3.5",
-          "commit": "20cb25b61124f502fdcb30b74b469d885d2b044b",
-          "contentHash": "48f0090f9ec7ed6cd9c4443ecb633e684241858faba2e4810fc9a82db0c47678",
+          "commit": "a3003855e03dddb7d9dc129b3be1b5d3f329af33",
+          "contentHash": "0d36bea2a1160e9d4385f3ca829f3bcb8fecf06d2dbd8e96c73d0b4208808fd3",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.274",
           "name": "设计中心",
