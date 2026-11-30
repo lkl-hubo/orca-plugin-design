@@ -4,6 +4,7 @@
 
 import { execFile } from 'node:child_process';
 import { resolveOrcaBin } from './workspace-resolver.mjs';
+import { resolveHostUserDataPath, buildHostCliEnv } from './skills-meta.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -291,8 +292,10 @@ export function extractUserParagraphsFromEntries(entries, minChars = VOICE_SAMPL
 }
 
 function defaultExecOrca(orcaBin, args, timeout = 5000) {
+  const userDataPath = resolveHostUserDataPath(undefined, { orcaBin });
+  const env = buildHostCliEnv(process.env, userDataPath);
   return new Promise((resolve) => {
-    execFile(orcaBin, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(orcaBin, args, { timeout, env, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
     });
   });
