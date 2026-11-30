@@ -13,12 +13,83 @@ export function detectHostAppFolder(
 ) {
   const safeEnv = env || {};
   const cliEnv = String(safeEnv.ORCA_CLI_COMMAND || '').trim();
-  const userDataEnv = String(safeEnv.ORCA_USER_DATA || '').trim();
+  const userDataEnv = String(safeEnv.ORCA_USER_DATA_PATH || safeEnv.ORCA_USER_DATA || '').trim();
   const target = [execPath, resourcesPath, pluginRoot, userDataEnv, cliEnv].join('\n');
   if (/lkl-pmstudio|pmstudio/i.test(target) || /(?:^|[\\/])pms(?:-dev)?(?:\.cmd|\.exe)?$/i.test(cliEnv)) {
     return 'LKL-PMStudio';
   }
   return 'orca';
+}
+
+export function resolveHostUserDataPath(
+  pluginRoot = __defaultPluginRoot,
+  {
+    platform = process.platform,
+    execPath = process.execPath || '',
+    resourcesPath = process.resourcesPath || '',
+    env = process.env,
+    orcaBin = '',
+    existsSync = fs.existsSync,
+  } = {}
+) {
+  const safeEnv = env || {};
+  const explicit = String(safeEnv.ORCA_USER_DATA_PATH || safeEnv.ORCA_USER_DATA || '').trim();
+  if (explicit) return explicit;
+
+  const mergedEnv = orcaBin && !safeEnv.ORCA_CLI_COMMAND
+    ? { ...safeEnv, ORCA_CLI_COMMAND: orcaBin }
+    : safeEnv;
+  const appName = detectHostAppFolder(pluginRoot, { execPath, resourcesPath, env: mergedEnv });
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const home = String(safeEnv.HOME || safeEnv.USERPROFILE || (env === process.env ? os.homedir() : '')).trim();
+
+  if (platform === 'darwin') {
+    const preferred = pathApi.join(home, 'Library', 'Application Support', appName);
+    if (appName === 'orca' || existsSync(preferred)) return preferred;
+    return pathApi.join(home, 'Library', 'Application Support', 'orca');
+  }
+  if (platform === 'win32') {
+    const appData = String(safeEnv.APPDATA || pathApi.join(home, 'AppData', 'Roaming')).trim();
+    return pathApi.join(appData, appName);
+  }
+  const xdg = String(safeEnv.XDG_CONFIG_HOME || pathApi.join(home, '.config')).trim();
+  return pathApi.join(xdg, appName === 'LKL-PMStudio' ? 'lkl-pmstudio' : 'orca');
+}
+
+export function buildHostCliEnv(baseEnv = process.env, userDataPath = '') {
+  const safeBase = baseEnv || {};
+  if (!userDataPath || safeBase.ORCA_USER_DATA_PATH) return safeBase;
+  return {
+    ...safeBase,
+    ORCA_USER_DATA_PATH: userDataPath,
+  };
+}
+
+export function listHostInstallRoots({
+  platform = process.platform,
+  env = process.env,
+  userDataPath = '',
+} = {}) {
+  const safeEnv = env || {};
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const home = String(safeEnv.HOME || safeEnv.USERPROFILE || (env === process.env ? os.homedir() : '')).trim();
+  const roots = new Set();
+  if (userDataPath) roots.add(pathApi.join(userDataPath, 'plugins'));
+  if (platform === 'darwin' && home) {
+    roots.add(pathApi.join(home, 'Library', 'Application Support', 'orca', 'plugins'));
+    roots.add(pathApi.join(home, 'Library', 'Application Support', 'LKL-PMStudio', 'plugins'));
+  } else if (platform === 'win32') {
+    const appData = String(safeEnv.APPDATA || (home ? pathApi.join(home, 'AppData', 'Roaming') : '')).trim();
+    if (appData) {
+      roots.add(pathApi.join(appData, 'orca', 'plugins'));
+      roots.add(pathApi.join(appData, 'LKL-PMStudio', 'plugins'));
+    }
+  } else if (home || safeEnv.XDG_CONFIG_HOME) {
+    const xdg = String(safeEnv.XDG_CONFIG_HOME || pathApi.join(home, '.config')).trim();
+    roots.add(pathApi.join(xdg, 'orca', 'plugins'));
+    roots.add(pathApi.join(xdg, 'lkl-pmstudio', 'plugins'));
+  }
+  return [...roots];
 }
 
 export function resolveHostCli(

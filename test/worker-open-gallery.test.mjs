@@ -566,3 +566,130 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
     assert.equal(chkJson.ok, true, `plugin check failed: ${chkOut}`);
   }
 });
+
+test('7. PMStudio 双宿主隔离与跳出 plugin-page 视图：注入 ORCA_USER_DATA_PATH、默认 3481 端口，且 workspace.open 优先 / worktree activate 兜底', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-wog-7-'));
+  const wsDir = path.join(tmpDir, 'ws-pms');
+  const pmsUserData = path.join(tmpDir, 'LKL-PMStudio');
+  fs.mkdirSync(wsDir, { recursive: true });
+  fs.mkdirSync(pmsUserData, { recursive: true });
+
+  const mockPmsCli = path.join(tmpDir, 'pms');
+  const envLog = path.join(tmpDir, 'env.log');
+  fs.writeFileSync(mockPmsCli, `#!/bin/sh
+echo "USER_DATA=$ORCA_USER_DATA_PATH ARGS=$@" >> "${envLog}"
+if [ "$1" = "worktree" ] && [ "$2" = "ps" ]; then
+  echo '{"ok":true,"result":{"worktrees":[{"isActive":true,"hostId":"local","worktreeId":"repo1::${wsDir}","path":"${wsDir}","displayName":"ws-pms","address":{"worktree":"identity:wt2:local:123"}}]}}'
+  exit 0
+fi
+if [ "$1" = "tab" ] && [ "$2" = "list" ]; then
+  echo '{"ok":true,"result":{"tabs":[]}}'
+  exit 0
+fi
+if [ "$1" = "tab" ] && [ "$2" = "create" ]; then
+  echo '{"ok":true,"result":{"browserPageId":"pms-page-1"}}'
+  exit 0
+fi
+if [ "$1" = "tab" ] && [ "$2" = "switch" ]; then
+  echo '{"ok":true,"result":{}}'
+  exit 0
+fi
+if [ "$1" = "tab" ] && [ "$2" = "current" ]; then
+  echo '{"ok":true,"result":{"tab":{"browserPageId":"pms-page-1"}}}'
+  exit 0
+fi
+if [ "$1" = "worktree" ] && [ "$2" = "activate" ]; then
+  echo '{"ok":true,"result":{"activated":true}}'
+  exit 0
+fi
+echo '{}'
+`, { mode: 0o755 });
+
+  const prevNoPrewarm = process.env.ORCA_DESIGN_NO_PREWARM;
+  const prevNoSpawn = process.env.ORCA_DESIGN_NO_SPAWN;
+  const prevPort = process.env.PORT;
+  const prevState = process.env.ORCA_STATE_FILE;
+  process.env.ORCA_DESIGN_NO_PREWARM = '1';
+  delete process.env.ORCA_DESIGN_NO_SPAWN;
+  delete process.env.PORT;
+  delete process.env.ORCA_STATE_FILE;
+
+  let spawnOpts = null;
+  let rejectWorkspaceOpen = true;
+  const { orca, panelHandlers, hostCalls } = createMockOrca({
+    workspaces: { workspaces: [{ id: 'wt2:local:123', path: wsDir, name: 'ws-pms' }] },
+  });
+  orca.host.call = async (method, params) => {
+    hostCalls.push({ method, params });
+    if (method === 'workspace.list') {
+      return { workspaces: [{ id: 'wt2:local:123', path: wsDir, name: 'ws-pms' }] };
+    }
+    if (method === 'workspace.open') {
+      if (rejectWorkspaceOpen) {
+        const err = new Error('capability_denied');
+        err.code = 'capability_denied';
+        throw err;
+      }
+      return { opened: true };
+    }
+    return {};
+  };
+
+  try {
+    await activate(orca, {
+      orcaBin: mockPmsCli,
+      userDataDir: pmsUserData,
+      profileDbPath: path.join(pmsUserData, 'missing.db'),
+      spawnFn: (_exe, _args, opts) => {
+        spawnOpts = opts;
+        return { pid: 999997, unref: () => {}, on: () => {} };
+      },
+      fetchFn: async (url) => {
+        if (String(url) === 'http://127.0.0.1:3481/api/health') {
+          return new Response(JSON.stringify({
+            ok: true,
+            app: 'orca-plugin-design',
+            version: '0.3.5',
+            buildId: BUILD_ID,
+            pid: 999997,
+          }), { status: 200 });
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+
+    const openPanel = panelHandlers.get('studio.gallery.open');
+    const r1 = await openPanel();
+    assert.equal(r1.ok, true);
+    assert.equal(r1.pageId, 'pms-page-1');
+
+    // spawn gallery-server 时若有需要，env 同样注入 ORCA_USER_DATA_PATH 与 3481；此处健康检查直通则验证 CLI env
+    const cliLog = fs.readFileSync(envLog, 'utf8');
+    assert.ok(cliLog.includes(`USER_DATA=${pmsUserData}`), 'CLI must receive ORCA_USER_DATA_PATH for LKL-PMStudio');
+    assert.ok(cliLog.includes('http://127.0.0.1:3481/'), 'LKL-PMStudio must default to port 3481 to avoid Orca port collision');
+    assert.ok(cliLog.includes('worktree activate --worktree identity:wt2:local:123'), 'must fallback to worktree activate when workspace.open rejects');
+
+    // workspace.open 授权通过时优先使用 workspace.list 返回的 id，不再重复调 worktree activate
+    rejectWorkspaceOpen = false;
+    const r2 = await openPanel();
+    assert.equal(r2.ok, true);
+    assert.equal(r2.throttled, true);
+    const openCalls = hostCalls.filter((c) => c.method === 'workspace.open');
+    assert.ok(openCalls.some((c) => c.params?.workspaceId === 'wt2:local:123'), 'workspace.open must prefer workspace.list id');
+    if (spawnOpts) {
+      assert.equal(spawnOpts.env?.ORCA_USER_DATA_PATH, pmsUserData);
+      assert.equal(spawnOpts.env?.PORT, '3481');
+    }
+  } finally {
+    if (prevNoPrewarm === undefined) delete process.env.ORCA_DESIGN_NO_PREWARM;
+    else process.env.ORCA_DESIGN_NO_PREWARM = prevNoPrewarm;
+    if (prevNoSpawn === undefined) delete process.env.ORCA_DESIGN_NO_SPAWN;
+    else process.env.ORCA_DESIGN_NO_SPAWN = prevNoSpawn;
+    if (prevPort === undefined) delete process.env.PORT;
+    else process.env.PORT = prevPort;
+    if (prevState === undefined) delete process.env.ORCA_STATE_FILE;
+    else process.env.ORCA_STATE_FILE = prevState;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'prototype-studio-state-pmstudio.json'), { force: true });
+  }
+});

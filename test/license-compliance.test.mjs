@@ -13,6 +13,7 @@ test('manifests declare MIT license and strictly lock capabilities', () => {
   assert.equal(plugin.license, 'MIT');
   assert.deepEqual(plugin.capabilities, [
     { kind: 'workspace:read' },
+    { kind: 'workspace:write' },
     { kind: 'agent:read' },
   ]);
 });

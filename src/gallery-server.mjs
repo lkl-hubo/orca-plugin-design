@@ -22,6 +22,10 @@ import {
   EXAMPLE_INDEX,
   normalizeTypeId,
   resolveTypeMeta,
+  detectHostAppFolder,
+  resolveHostUserDataPath,
+  buildHostCliEnv,
+  listHostInstallRoots,
 } from './skills-meta.mjs';
 import {
   ensureRuntime,
@@ -81,9 +85,15 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const pluginRoot = path.dirname(path.dirname(__filename));
-const STATE_FILE = process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), 'prototype-studio-state.json');
 const ORCA_BIN = resolveOrcaBin();
-const PORT = Number(process.env.PORT) || 3480;
+const HOST_USER_DATA = resolveHostUserDataPath(pluginRoot, { orcaBin: ORCA_BIN });
+const CLI_ENV = buildHostCliEnv(process.env, HOST_USER_DATA);
+const IS_PMSTUDIO = detectHostAppFolder(pluginRoot, {
+  env: { ...CLI_ENV, ORCA_CLI_COMMAND: ORCA_BIN },
+}) === 'LKL-PMStudio';
+const STATE_FILE = process.env.ORCA_STATE_FILE
+  || path.join(os.tmpdir(), IS_PMSTUDIO ? 'prototype-studio-state-pmstudio.json' : 'prototype-studio-state.json');
+const PORT = Number(process.env.PORT) || (IS_PMSTUDIO ? 3481 : 3480);
 const PKG_VERSION = (() => {
   try {
     return JSON.parse(fs.readFileSync(path.join(pluginRoot, 'orca-plugin.json'), 'utf8')).version || '0.3.0';
@@ -447,16 +457,16 @@ async function renameArtifact(skill, root, title, newRoot = '') {
   }
 }
 
-function installRoot() {
-  return path.join(orcaConfigParent(), 'plugins');
-}
 function isInstalledPluginPath(target) {
-  const root = path.resolve(installRoot());
   const p = path.resolve(String(target || ''));
-  return p === root || p.startsWith(root + path.sep);
+  for (const candidate of listHostInstallRoots({ userDataPath: HOST_USER_DATA })) {
+    const root = path.resolve(candidate);
+    if (p === root || p.startsWith(root + path.sep)) return true;
+  }
+  return false;
 }
 
-const PROFILE_DB = process.env.ORCA_PROFILE_DB || path.join(orcaConfigParent(), 'profiles', 'local-default', 'profile-state.db');
+const PROFILE_DB = process.env.ORCA_PROFILE_DB || path.join(HOST_USER_DATA, 'profiles', 'local-default', 'profile-state.db');
 
 function validWsRoot(p) {
   if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
@@ -4023,7 +4033,7 @@ async function launchAgent(starter, agent) {
       '--worktree', `path:${readState().workspaceRoot || ''}`,
       '--surface', 'chat', '--focus',
       '--prompt', starter, '--json',
-    ], { timeout: 20000 }, (err, stdout) => resolve({ err, stdout: String(stdout || '') }));
+    ], { timeout: 20000, env: CLI_ENV }, (err, stdout) => resolve({ err, stdout: String(stdout || '') }));
   });
   if (r.err) return { ok: false, error: `Agent 启动失败: ${r.err.message}`, starter };
   try {

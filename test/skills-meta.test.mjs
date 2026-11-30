@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectHostAppFolder, resolveHostCli } from '../src/skills-meta.mjs';
+import {
+  detectHostAppFolder,
+  resolveHostCli,
+  resolveHostUserDataPath,
+  buildHostCliEnv,
+} from '../src/skills-meta.mjs';
 import { resolveOrcaBin } from '../src/workspace-resolver.mjs';
 
 const makeExists = (paths) => (p) => paths.has(p);
@@ -315,5 +320,42 @@ test('workspace-resolver resolveOrcaBin: supports LKL-PMStudio/pms and Orca acro
       () => false
     ),
     'orca-ide'
+  );
+});
+
+test('resolveHostUserDataPath & buildHostCliEnv: pins ORCA_USER_DATA_PATH to LKL-PMStudio instead of Orca', () => {
+  const macPmsData = '/Users/u/Library/Application Support/LKL-PMStudio';
+  const gotMac = resolveHostUserDataPath(
+    '/Users/u/Library/Application Support/LKL-PMStudio/plugins/lklbescooperation.prototype-studio',
+    {
+      platform: 'darwin',
+      env: { HOME: '/Users/u' },
+      orcaBin: '/Applications/LKL-PMStudio.app/Contents/Resources/bin/pms',
+      existsSync: makeExists(new Set([macPmsData])),
+    }
+  );
+  assert.equal(gotMac, macPmsData);
+
+  const cliEnv = buildHostCliEnv({ PATH: '/usr/bin' }, gotMac);
+  assert.equal(cliEnv.ORCA_USER_DATA_PATH, macPmsData);
+
+  // Explicit ORCA_USER_DATA_PATH is preserved
+  const preserved = buildHostCliEnv({ ORCA_USER_DATA_PATH: '/custom/profile' }, gotMac);
+  assert.equal(preserved.ORCA_USER_DATA_PATH, '/custom/profile');
+
+  // Windows & Linux LKL-PMStudio userData paths
+  assert.equal(
+    resolveHostUserDataPath('C:\\Users\\u\\AppData\\Roaming\\LKL-PMStudio\\plugins\\p', {
+      platform: 'win32',
+      env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' },
+    }),
+    'C:\\Users\\u\\AppData\\Roaming\\LKL-PMStudio'
+  );
+  assert.equal(
+    resolveHostUserDataPath('/home/u/.config/lkl-pmstudio/plugins/p', {
+      platform: 'linux',
+      env: { HOME: '/home/u' },
+    }),
+    '/home/u/.config/lkl-pmstudio'
   );
 });

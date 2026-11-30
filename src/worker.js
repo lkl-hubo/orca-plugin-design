@@ -8,6 +8,10 @@ import {
   SKILLS,
   EXAMPLE_TEMPLATES,
   normalizeTypeId,
+  detectHostAppFolder,
+  resolveHostUserDataPath,
+  buildHostCliEnv,
+  listHostInstallRoots,
 } from './skills-meta.mjs';
 import { ensureRuntime, getRuntimeStatus } from './runtime-manager.mjs';
 import { syncBundledExtraTypes } from './extra-types.mjs';
@@ -22,42 +26,22 @@ const pluginRoot = path.dirname(path.dirname(__filename));
 const GALLERY_SCRIPT = path.join(pluginRoot, 'src', 'gallery-server.mjs');
 const EXPECTED_BUILD_ID = computeGalleryBuildId(pluginRoot);
 
-function hostAppDirName(orcaBin = '') {
-  const hint = `${process.execPath || ''} ${process.resourcesPath || ''} ${orcaBin || ''}`.toLowerCase();
-  return hint.includes('pmstudio') || hint.includes('lkl-pmstudio') ? 'LKL-PMStudio' : 'orca';
-}
-
-function hostConfigParent(orcaBin = '') {
-  const home = process.env.HOME || os.homedir();
-  const appName = hostAppDirName(orcaBin);
-  if (process.platform === 'darwin') {
-    const preferred = path.join(home, 'Library', 'Application Support', appName);
-    if (appName === 'orca' || fs.existsSync(preferred)) return preferred;
-    return path.join(home, 'Library', 'Application Support', 'orca');
-  }
-  if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), appName);
-  }
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), appName === 'LKL-PMStudio' ? 'lkl-pmstudio' : 'orca');
-}
-
-function installRoot(orcaBin = '') {
-  return path.join(hostConfigParent(orcaBin), 'plugins');
-}
-
-function isInstalledPluginPath(target) {
-  const root = path.resolve(installRoot());
+function isInstalledPluginPath(target, userDataPath = '') {
   const p = path.resolve(String(target || ''));
-  return p === root || p.startsWith(root + path.sep);
+  for (const candidate of listHostInstallRoots({ userDataPath })) {
+    const root = path.resolve(candidate);
+    if (p === root || p.startsWith(root + path.sep)) return true;
+  }
+  return false;
 }
 
-function defaultProfileDbPath(orcaBin = '') {
-  return process.env.ORCA_PROFILE_DB || path.join(hostConfigParent(orcaBin), 'profiles', 'local-default', 'profile-state.db');
+function defaultProfileDbPath(userDataPath) {
+  return process.env.ORCA_PROFILE_DB || path.join(userDataPath, 'profiles', 'local-default', 'profile-state.db');
 }
 
-function defaultRunCli(orcaBin, args, timeout = 3000) {
+function defaultRunCli(orcaBin, args, timeout = 3000, cliEnv = process.env) {
   return new Promise((resolve) => {
-    execFile(orcaBin, args, { timeout }, (err, stdout, stderr) => {
+    execFile(orcaBin, args, { timeout, env: cliEnv }, (err, stdout, stderr) => {
       resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
     });
   });
@@ -75,16 +59,23 @@ export default async function activate(orca, deps = {}) {
   orca.log('设计中心 worker activating...');
 
   const orcaBin = deps.orcaBin || resolveOrcaBin();
-  const galleryPort = Number(deps.port || process.env.PORT) || 3480;
+  const userDataPath = deps.userDataDir || resolveHostUserDataPath(pluginRoot, { orcaBin });
+  const cliEnv = buildHostCliEnv(process.env, userDataPath);
+  const isPmStudio = detectHostAppFolder(pluginRoot, {
+    env: { ...cliEnv, ORCA_CLI_COMMAND: orcaBin },
+  }) === 'LKL-PMStudio';
+  const galleryPort = Number(deps.port || process.env.PORT) || (isPmStudio ? 3481 : 3480);
   const galleryUrl = `http://127.0.0.1:${galleryPort}/`;
-  const stateFile = deps.stateFile || process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), 'prototype-studio-state.json');
-  const profileDbPath = deps.profileDbPath || defaultProfileDbPath(orcaBin);
+  const defaultStateName = isPmStudio ? 'prototype-studio-state-pmstudio.json' : 'prototype-studio-state.json';
+  const stateFile = deps.stateFile || process.env.ORCA_STATE_FILE || path.join(os.tmpdir(), defaultStateName);
+  const profileDbPath = deps.profileDbPath || defaultProfileDbPath(userDataPath);
 
   const fetchFn = deps.fetchFn || globalThis.fetch;
   const spawnFn = deps.spawnFn || spawn;
   const execFileSyncFn = deps.execFileSyncFn || execFileSync;
   const killFn = deps.killFn || ((pid, sig) => process.kill(pid, sig));
-  const runCli = deps.runCli || ((args, timeout) => defaultRunCli(orcaBin, args, timeout));
+  const runCli = deps.runCli || ((args, timeout) => defaultRunCli(orcaBin, args, timeout, cliEnv));
+  const checkInstalledPluginDir = (p) => isInstalledPluginPath(p, userDataPath);
 
   const safeHandler = (id, fn) => async (input) => {
     try {
@@ -100,6 +91,7 @@ export default async function activate(orca, deps = {}) {
   let workspaceRoot = '';
   let workspaceName = '';
   let workspaceSelector = '';
+  let workspaceWorktreeId = '';
   let openedWorkspaces = [];
 
   let cachedGalleryPageId = null;
@@ -140,7 +132,7 @@ export default async function activate(orca, deps = {}) {
           error: `远程/本机不可见的工作区暂不支持项目库（仅支持本机工作区）：${overridePath}`,
         };
       }
-      if (isInstalledPluginPath(overridePath)) {
+      if (checkInstalledPluginDir(overridePath)) {
         return {
           ok: false,
           code: 'PLUGIN_INSTALL_DIR',
@@ -155,11 +147,13 @@ export default async function activate(orca, deps = {}) {
       workspaceRoot = overridePath;
       workspaceName = path.basename(overridePath);
       workspaceSelector = nextKey;
+      workspaceWorktreeId = '';
       return {
         ok: true,
         workspaceRoot,
         workspaceName,
         selector: workspaceSelector,
+        worktreeId: workspaceWorktreeId,
       };
     }
 
@@ -173,7 +167,7 @@ export default async function activate(orca, deps = {}) {
       readContext: () => orca.host.call('workspace.readContext').catch(() => null),
       profileDbPath,
       execFileSyncFn,
-      isInstalledPluginPathFn: isInstalledPluginPath,
+      isInstalledPluginPathFn: checkInstalledPluginDir,
     });
 
     if (res.ok) {
@@ -185,6 +179,7 @@ export default async function activate(orca, deps = {}) {
       workspaceRoot = res.workspaceRoot;
       workspaceName = res.workspaceName;
       workspaceSelector = res.selector;
+      workspaceWorktreeId = String(res.worktreeId || '');
       syncStateFile(res);
     } else {
       cachedGalleryPageId = null;
@@ -192,6 +187,7 @@ export default async function activate(orca, deps = {}) {
       workspaceRoot = '';
       workspaceName = '';
       workspaceSelector = '';
+      workspaceWorktreeId = '';
       if (res.code === 'REMOTE_WORKSPACE') syncStateFile(res);
     }
     return res;
@@ -351,10 +347,11 @@ export default async function activate(orca, deps = {}) {
           detached: true,
           stdio: 'ignore',
           env: {
-            ...process.env,
+            ...cliEnv,
             ELECTRON_RUN_AS_NODE: '1',
             PORT: String(galleryPort),
             ORCA_CLI_COMMAND: orcaBin,
+            ORCA_USER_DATA_PATH: userDataPath,
             ORCA_PROFILE_DB: profileDbPath,
             ORCA_STATE_FILE: stateFile,
           },
@@ -505,33 +502,64 @@ export default async function activate(orca, deps = {}) {
     return { ok: true, reused: false, pageId };
   }
 
-  function resolveWorkspaceHostId(wsInfo) {
-    const wt = String(wsInfo?.worktreeId || '').trim();
-    if (wt) return wt;
-    const sel = String(wsInfo?.selector || '').trim();
-    if (sel.startsWith('id:')) return sel.slice(3);
-    if (sel.startsWith('folder:')) return sel;
+  function resolveWorkspaceHostCandidates(wsInfo) {
+    const out = [];
+    const push = (v) => {
+      const s = String(v || '').trim();
+      if (s && !out.includes(s)) out.push(s);
+    };
     const rootPath = String(wsInfo?.workspaceRoot || '').trim();
     if (rootPath && Array.isArray(openedWorkspaces)) {
       const hit = openedWorkspaces.find((w) => w && w.path === rootPath);
-      if (hit?.id) return String(hit.id);
+      if (hit?.id) push(hit.id);
     }
-    return '';
+    push(wsInfo?.worktreeId);
+    const sel = String(wsInfo?.selector || '').trim();
+    if (sel.startsWith('id:')) push(sel.slice(3));
+    if (sel.startsWith('folder:')) push(sel);
+    return out;
   }
 
   async function focusWorkspaceView(wsInfo) {
-    if (!orca.host?.call) return;
-    let id = resolveWorkspaceHostId(wsInfo);
-    if (!id && wsInfo?.workspaceRoot) {
-      const listed = await orca.host.call('workspace.list').catch(() => null);
-      const list = listed?.workspaces || listed?.result?.workspaces || [];
-      if (Array.isArray(list) && list.length > 0) {
-        openedWorkspaces = list;
-        id = resolveWorkspaceHostId(wsInfo);
+    const rootPath = String(wsInfo?.workspaceRoot || '').trim();
+    const selector = String(wsInfo?.selector || (rootPath ? `path:${rootPath}` : '')).trim();
+    let hostOpened = false;
+
+    if (orca.host?.call) {
+      const hasCachedMatch = rootPath
+        && Array.isArray(openedWorkspaces)
+        && openedWorkspaces.some((w) => w && w.path === rootPath);
+      if (!hasCachedMatch && rootPath) {
+        const listed = await orca.host.call('workspace.list').catch(() => null);
+        const list = listed?.workspaces || listed?.result?.workspaces || [];
+        if (Array.isArray(list) && list.length > 0) {
+          openedWorkspaces = list;
+        }
+      }
+      const candidates = resolveWorkspaceHostCandidates(wsInfo);
+      for (const id of candidates) {
+        try {
+          const openRes = await orca.host.call('workspace.open', { workspaceId: id });
+          if (openRes?.opened === true || openRes?.result?.opened === true) {
+            hostOpened = true;
+            break;
+          }
+        } catch (err) {
+          const code = String(err?.code || '');
+          orca.log(`workspace.open(${id}) warning: ${code || err?.message || err}`);
+          if (code === 'capability_denied' || code === 'consent_required' || code === 'not_permitted') {
+            break;
+          }
+        }
       }
     }
-    if (!id) return;
-    await orca.host.call('workspace.open', { workspaceId: id }).catch(() => {});
+
+    if (!hostOpened && selector && !selector.startsWith('folder:')) {
+      const act = await runTabCli(['worktree', 'activate'], selector, 5000);
+      if (!act.ok && act.errorMsg) {
+        orca.log(`worktree activate warning: ${act.errorMsg}`);
+      }
+    }
   }
 
   async function openGalleryTab(targetUrl = galleryUrl) {
@@ -541,9 +569,14 @@ export default async function activate(orca, deps = {}) {
     if (
       targetUrl === galleryUrl
       && Date.now() - lastGalleryOpenAt < 2000
-      && (!currentKey || currentKey === lastGalleryWsKey)
+      && Boolean(currentKey)
+      && currentKey === lastGalleryWsKey
     ) {
-      await focusWorkspaceView({ selector: workspaceSelector, workspaceRoot });
+      await focusWorkspaceView({
+        selector: workspaceSelector,
+        workspaceRoot,
+        worktreeId: workspaceWorktreeId,
+      });
       return { ok: true, reused: true, throttled: true };
     }
 
@@ -570,13 +603,15 @@ export default async function activate(orca, deps = {}) {
           return { ok: false, code: ready.code, error: ready.error };
         }
 
-        await focusWorkspaceView(wsRes);
         const tabRes = await openOrRevealMainTab(targetUrl, wsRes);
         lap('tab-open');
         if (!tabRes.ok) {
           orca.log(`gallery tab failed: ${tabRes.error}`);
           return { ok: false, error: tabRes.error };
         }
+
+        await focusWorkspaceView(wsRes);
+        lap('view-focus');
 
         lastGalleryOpenAt = Date.now();
         lastGalleryWsKey = wsRes.selector || wsRes.workspaceRoot;
@@ -602,7 +637,7 @@ export default async function activate(orca, deps = {}) {
       for (const e of entries) {
         if (!e.isDirectory() || SKIP.has(e.name)) continue;
         const p = path.join(dir, e.name);
-        if (isInstalledPluginPath(p)) continue;
+        if (checkInstalledPluginDir(p)) continue;
         let matched = false;
         for (const s of SKILLS) {
           for (const mk of s.detect) {
@@ -649,12 +684,12 @@ export default async function activate(orca, deps = {}) {
     const rawLink = r.pageUrl || r.url;
     if (rawLink) {
       const fullUrl = new URL(rawLink, galleryUrl).toString();
-      await focusWorkspaceView(wsRes);
       const tabRes = await openOrRevealMainTab(fullUrl, wsRes);
       if (!tabRes.ok) {
         orca.log(`Browser tab create failed: ${tabRes.error}`);
         return { ok: false, url: fullUrl, error: tabRes.error, tabError: tabRes.error };
       }
+      await focusWorkspaceView(wsRes);
       return { ok: true, url: fullUrl, pageId: tabRes.pageId, reused: Boolean(tabRes.reused) };
     }
     return r;
@@ -685,7 +720,7 @@ export default async function activate(orca, deps = {}) {
       try {
         const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'orca-plugin.json'), 'utf8'));
         const pluginKey = manifest.publisher ? `${manifest.publisher}.${manifest.id}` : `local.${manifest.id}`;
-        execFile(orcaBin, ['plugin', 'restart', pluginKey], () => {});
+        execFile(orcaBin, ['plugin', 'restart', pluginKey], { env: cliEnv }, () => {});
         return { ok: true, restarting: true };
       } catch (err) {
         return { ok: false, error: String(err && err.message || err) };

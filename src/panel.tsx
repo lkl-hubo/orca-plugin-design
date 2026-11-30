@@ -13,6 +13,7 @@ import {
 } from 'orca';
 
 const openingAtom = atom(false);
+const settledAtom = atom(false);
 const errorAtom = atom<string | null>(null);
 let visibleAtomRef: PanelContext['visible'] | null = null;
 let lastVisible = false;
@@ -20,6 +21,7 @@ let lastVisible = false;
 async function openGallery(): Promise<void> {
   if (read(openingAtom)) return;
   set(openingAtom, true);
+  set(settledAtom, false);
   set(errorAtom, null);
   try {
     const res = (await plugin.request('studio.gallery.open')) as
@@ -33,6 +35,7 @@ async function openGallery(): Promise<void> {
     set(errorAtom, String((err as Error)?.message || err || '打开设计中心失败'));
   } finally {
     set(openingAtom, false);
+    set(settledAtom, true);
   }
 }
 
@@ -52,6 +55,7 @@ export default function StudioPanel() {
   if (isVisible && !lastVisible) {
     lastVisible = true;
     queueMicrotask(() => {
+      set(settledAtom, false);
       void openGallery();
     });
   } else if (!isVisible && lastVisible) {
@@ -59,6 +63,7 @@ export default function StudioPanel() {
   }
 
   const opening = read(openingAtom);
+  const settled = read(settledAtom);
   const error = read(errorAtom);
 
   if (error) {
@@ -81,6 +86,27 @@ export default function StudioPanel() {
             </Row>
           </Stack>
         </Callout>
+      </Stack>
+    );
+  }
+
+  if (!opening && settled) {
+    return (
+      <Stack gap="sm">
+        <Text size="sm" tone="muted">
+          已在当前工作区打开设计中心标签页；若未自动切换，请在左侧选择工作区或点击下方重新打开。
+        </Text>
+        <Row gap="sm" align="center">
+          <Button
+            variant="solid"
+            tone="accent"
+            onPress={() => {
+              void openGallery();
+            }}
+          >
+            打开设计中心
+          </Button>
+        </Row>
       </Stack>
     );
   }
