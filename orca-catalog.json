@@ -18,6 +18,99 @@
       ],
       "releases": [
         {
+          "version": "0.3.5",
+          "commit": "20cb25b61124f502fdcb30b74b469d885d2b044b",
+          "contentHash": "48f0090f9ec7ed6cd9c4443ecb633e684241858faba2e4810fc9a82db0c47678",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.274",
+          "name": "设计中心",
+          "contributes": [
+            {
+              "kind": "pages",
+              "name": "设计中心"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Design Canvas Editor"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Slides Editor"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Design System Editor"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Motion Editor"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Data Dashboard Editor"
+            },
+            {
+              "kind": "commands",
+              "name": "Open Design Gallery"
+            },
+            {
+              "kind": "events",
+              "name": "workspace.changed"
+            },
+            {
+              "kind": "events",
+              "name": "agent.status.changed"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+P",
+              "detail": "prototype.gallery"
+            },
+            {
+              "kind": "newFiles",
+              "name": "HTML Prototype (.proto.html)",
+              "detail": ".proto.html"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:write",
+            "agent:read"
+          ],
+          "images": {
+            "icon": {
+              "path": "assets/icon.png",
+              "alt": "设计中心",
+              "sha256": "b73953997edbbe05ee8f3e64365f8518d6913313e0a75804537ca38200b678eb",
+              "width": 128,
+              "height": 128
+            },
+            "cover": {
+              "path": "assets/cover.png",
+              "alt": "设计中心 项目库：设计工具入口与作品卡片",
+              "sha256": "b2c31787397e8916c3dae5217b8b65749fb698957573de2ff36c41879e6d7793",
+              "width": 1600,
+              "height": 1000
+            },
+            "screenshots": [
+              {
+                "path": "assets/gallery.png",
+                "alt": "项目库页面：新建入口与作品卡片",
+                "sha256": "8a2497747767e3345a564ad2f6958cab79fad0604073ae79f7a133ea4d01d154",
+                "width": 1280,
+                "height": 800
+              },
+              {
+                "path": "assets/editor.png",
+                "alt": "画布编辑器：无限画布与工具栏",
+                "sha256": "b7aa9266c319b6579df94d5b3b5870d1a5bb88878f765853f60eca280533b0fc",
+                "width": 1280,
+                "height": 800
+              }
+            ]
+          }
+        },
+        {
           "version": "0.3.4",
           "commit": "25956756805b5427ff133906af604ef9aff9c50c",
           "contentHash": "e8589d56efd808508ec0cdb546c36555c5559dab9d13ba3f929960d9f19b40ac",
