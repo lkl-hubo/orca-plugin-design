@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "prototype-studio",
   "name": "设计中心",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "execution": "trusted-worker",
   "main": "src/worker.js",
   "description": "Design projects in Orca powered by Open Artifact: 9 built-in artifact types, custom .oatype support, and legacy .design/ compatibility in one gallery tab.",
@@ -66,8 +66,8 @@
         "id": "studio",
         "title": "设计中心",
         "icon": "assets/sidebar-icon.png",
-        "entry": "src/panel.tsx",
-        "ui": "components",
+        "entry": "ui/gallery.html",
+        "ui": "html",
         "sidebar": {
           "placement": "primary",
           "order": 100

@@ -522,12 +522,12 @@ test('5. Folder Workspace 正常解析 + 三段式远程工作区拦截且失败
     assert.equal(rFolder.throttled, undefined);
     assert.equal(rFolder.pageId, 'folder-p1');
 
-    // 验证 openSkillEditor 相对路径补全 Origin
+    // 验证 openSkillEditor 静态页面走内存 galleryActions（file://.../index.html）打开浏览器 Tab
     const openSkill = panelHandlers.get('studio.skill.open');
     const rPage = await openSkill({ skill: 'page', root: pageDir });
     assert.equal(rPage.ok, true);
-    assert.ok(rPage.url.startsWith('http://127.0.0.1:39485/api/preview?'));
-    assert.ok(createdUrls.some((u) => u.startsWith('http://127.0.0.1:39485/api/preview?')));
+    assert.ok(rPage.url.startsWith('file://') && rPage.url.endsWith('/index.html'));
+    assert.ok(createdUrls.some((u) => u.startsWith('file://') && u.endsWith('/index.html')));
   } finally {
     if (prevNoPrewarm === undefined) delete process.env.ORCA_DESIGN_NO_PREWARM;
     else process.env.ORCA_DESIGN_NO_PREWARM = prevNoPrewarm;
@@ -547,8 +547,8 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
   assert.equal(manifest.contributes.pages[0].icon, 'assets/sidebar-icon.png');
   assert.match(manifest.contributes.pages[0].icon, /\.(?:png|webp)$/i, 'PMStudio orcad only generates iconUrl for .png/.webp page icons');
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/sidebar-icon.png')), 'sidebar icon png must exist');
-  assert.equal(manifest.contributes.pages[0].ui, 'components');
-  assert.equal(manifest.contributes.pages[0].entry, 'src/panel.tsx');
+  assert.equal(manifest.contributes.pages[0].ui, 'html');
+  assert.equal(manifest.contributes.pages[0].entry, 'ui/gallery.html');
   assert.equal(manifest.contributes.pages[0].sidebar?.placement, 'primary');
   assert.equal(manifest.contributes.pages[0].layout, 'split-with-workspaces');
 

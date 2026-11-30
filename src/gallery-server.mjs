@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { guardPost, MAX_BODY_BYTES } from './post-guard.mjs';
 import {
   SKILLS,
@@ -186,12 +186,14 @@ const pendingThumbs = new Set();
 function ensureThumb(rec) {
   if (process.env.ORCA_DESIGN_NO_THUMB === '1') return;
   try {
-    if (pendingThumbs.has(rec.root) || fs.existsSync(thumbPath(rec.root)) || !previewEntry(rec.root, rec.skill)) return;
+    const entry = previewEntry(rec.root, rec.skill);
+    if (!entry || pendingThumbs.has(rec.root) || fs.existsSync(thumbPath(rec.root))) return;
     const url = new URL(`http://127.0.0.1:${PORT}/api/preview`);
     url.searchParams.set('skill', rec.skill);
     url.searchParams.set('root', rec.root);
+    const targetUrl = server.listening ? url.href : pathToFileURL(entry).href;
     pendingThumbs.add(rec.root);
-    const child = execFile(process.execPath, [path.join(pluginRoot, 'tools/thumb.mjs'), url.href, thumbPath(rec.root)],
+    const child = execFile(process.execPath, [path.join(pluginRoot, 'tools/thumb.mjs'), targetUrl, thumbPath(rec.root)],
       { timeout: 30000 }, (err, stdout, stderr) => {
         pendingThumbs.delete(rec.root);
         if (err) console.error(`thumbnail: ${String(stderr?.trim() || err.message).split(/\r?\n/)[0]}`);
@@ -468,35 +470,65 @@ function isInstalledPluginPath(target) {
 
 const PROFILE_DB = process.env.ORCA_PROFILE_DB || path.join(HOST_USER_DATA, 'profiles', 'local-default', 'profile-state.db');
 
+let runtimeContext = {
+  stateFile: '',
+  profileDbPath: '',
+  orcaBin: '',
+  cliEnv: null,
+  runCli: null,
+};
+
+function setGalleryRuntimeContext(ctx = {}) {
+  if (!ctx || typeof ctx !== 'object') return;
+  if ('stateFile' in ctx) runtimeContext.stateFile = ctx.stateFile ? String(ctx.stateFile) : '';
+  if ('profileDbPath' in ctx) runtimeContext.profileDbPath = ctx.profileDbPath ? String(ctx.profileDbPath) : '';
+  if ('orcaBin' in ctx) runtimeContext.orcaBin = ctx.orcaBin ? String(ctx.orcaBin) : '';
+  if ('cliEnv' in ctx) runtimeContext.cliEnv = ctx.cliEnv || null;
+  if ('runCli' in ctx) runtimeContext.runCli = typeof ctx.runCli === 'function' ? ctx.runCli : null;
+}
+
+function getStateFile() {
+  return runtimeContext.stateFile || process.env.ORCA_STATE_FILE || STATE_FILE;
+}
+
+function getProfileDb() {
+  return runtimeContext.profileDbPath || process.env.ORCA_PROFILE_DB || PROFILE_DB;
+}
+
 function validWsRoot(p) {
   if (typeof p !== 'string' || !path.isAbsolute(p)) return false;
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-let hostSchemeCache = { value: '', at: 0 };
+let hostSchemeCache = { db: '', value: '', at: 0 };
 function hostScheme() {
+  const db = getProfileDb();
   const now = Date.now();
-  if (now - hostSchemeCache.at < 30000) return hostSchemeCache.value;
+  if (hostSchemeCache.db === db && now - hostSchemeCache.at < 30000) return hostSchemeCache.value;
   let value = '';
   try {
-    const out = execFileSync('sqlite3', [PROFILE_DB,
+    const out = execFileSync('sqlite3', [db,
       "SELECT payload FROM profile_state_documents WHERE domain='settings'"],
       { timeout: 1500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const theme = JSON.parse(out).theme;
     if (theme === 'dark' || theme === 'light') value = theme;
   } catch { /* fallback */ }
-  hostSchemeCache = { value, at: now };
+  hostSchemeCache = { db, value, at: now };
   return value;
 }
 
 function readState() {
+  const stateFilePath = getStateFile();
+  const profileDb = getProfileDb();
   let explicit = {};
-  try { explicit = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch {}
+  try { explicit = JSON.parse(fs.readFileSync(stateFilePath, 'utf8')); } catch {}
 
-  // 测试显式指定 ORCA_STATE_FILE 时保持原有直读逻辑以兼容全部单测
-  if (process.env.ORCA_STATE_FILE) {
+  // 测试显式指定 ORCA_STATE_FILE 或 worker 注入 runtimeContext.stateFile 时保持原有直读逻辑以兼容全部单测
+  if (runtimeContext.stateFile || process.env.ORCA_STATE_FILE) {
+    if (explicit.isRemote || explicit.unresolved) return { workspaceRoot: '', workspaceName: '' };
     if (validWsRoot(explicit.workspaceRoot)) return explicit;
-    const parsed = parseProfileWorkspace(PROFILE_DB, execFileSync);
+    if (explicit.workspaceRoot === '' && explicit.updatedAt) return { workspaceRoot: '', workspaceName: '' };
+    const parsed = parseProfileWorkspace(profileDb, execFileSync);
     if (parsed && !parsed.isRemote && validWsRoot(parsed.path)) {
       return { workspaceRoot: parsed.path, workspaceName: parsed.name || path.basename(parsed.path) };
     }
@@ -506,14 +538,14 @@ function readState() {
   const updatedAt = Number(explicit.updatedAt || 0);
   const stateFresh = updatedAt > 0 && (Date.now() - updatedAt < 600_000);
   let profileDbMtime = 0;
-  try { profileDbMtime = fs.statSync(PROFILE_DB).mtimeMs; } catch {}
+  try { profileDbMtime = fs.statSync(profileDb).mtimeMs; } catch {}
 
   if (stateFresh && (!profileDbMtime || updatedAt >= profileDbMtime)) {
-    if (explicit.isRemote) return { workspaceRoot: '', workspaceName: '' };
+    if (explicit.isRemote || explicit.unresolved) return { workspaceRoot: '', workspaceName: '' };
     if (validWsRoot(explicit.workspaceRoot)) return explicit;
   }
 
-  const parsed = parseProfileWorkspace(PROFILE_DB, execFileSync);
+  const parsed = parseProfileWorkspace(profileDb, execFileSync);
   if (parsed?.isRemote) {
     return { workspaceRoot: '', workspaceName: '' };
   }
@@ -4027,14 +4059,20 @@ function buildStarter(rec, skill) {
 }
 
 async function launchAgent(starter, agent) {
-  const r = await new Promise((resolve) => {
-    execFile(ORCA_BIN, [
-      'agent', 'launch', '--agent', agent,
-      '--worktree', `path:${readState().workspaceRoot || ''}`,
-      '--surface', 'chat', '--focus',
-      '--prompt', starter, '--json',
-    ], { timeout: 20000, env: CLI_ENV }, (err, stdout) => resolve({ err, stdout: String(stdout || '') }));
-  });
+  const args = [
+    'agent', 'launch', '--agent', agent,
+    '--worktree', `path:${readState().workspaceRoot || ''}`,
+    '--surface', 'chat', '--focus',
+    '--prompt', starter, '--json',
+  ];
+  const r = runtimeContext.runCli
+    ? await runtimeContext.runCli(args, 20000)
+    : await new Promise((resolve) => {
+        execFile(runtimeContext.orcaBin || ORCA_BIN, args, {
+          timeout: 20000,
+          env: runtimeContext.cliEnv || CLI_ENV,
+        }, (err, stdout) => resolve({ err, stdout: String(stdout || '') }));
+      });
   if (r.err) return { ok: false, error: `Agent 启动失败: ${r.err.message}`, starter };
   try {
     const j = JSON.parse(r.stdout);
@@ -4427,6 +4465,314 @@ async function handleExportRenderHttp(input) {
   };
 }
 
+const THUMB_MAX_COUNT = 60;
+const THUMB_MAX_BYTES = 512 * 1024;
+const EXAMPLE_TEMPLATES_FLAGS = Object.freeze(
+  Object.fromEntries(Object.keys(EXAMPLE_TEMPLATES).map((id) => [id, true])),
+);
+
+function getBootstrapData(input = {}) {
+  const lang = input?.lang === 'en' ? 'en' : 'zh';
+  return {
+    ok: true,
+    lang,
+    hostScheme: hostScheme(),
+    str: GALLERY_STR,
+    tints: TINTS,
+    skills: SKILLS,
+    recipes: RECIPES,
+    officialExamples: OFFICIAL_EXAMPLES,
+    exampleTemplates: EXAMPLE_TEMPLATES_FLAGS,
+    voiceProfileTemplate: VOICE_PROFILE_TEMPLATE,
+    version: PKG_VERSION,
+  };
+}
+
+function getArtifactThumbs(input = {}) {
+  const roots = Array.isArray(input?.roots) ? input.roots.slice(0, THUMB_MAX_COUNT) : [];
+  const thumbs = {};
+  for (const root of roots) {
+    if (typeof root !== 'string' || !root || !allowedArtifactRoot(root)) continue;
+    try {
+      const file = thumbPath(root);
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > THUMB_MAX_BYTES) continue;
+      const buf = fs.readFileSync(file);
+      if (buf.length > THUMB_MAX_BYTES) continue;
+      thumbs[root] = `data:image/png;base64,${buf.toString('base64')}`;
+    } catch { /* skip missing or unreadable */ }
+  }
+  return { ok: true, thumbs };
+}
+
+function forgetArtifactAction(input = {}) {
+  const targetRoot = String(input?.root || '');
+  const rec = findArtifact(targetRoot);
+  const ws = readState().workspaceRoot || '';
+  const mem = ws && targetRoot ? getMembership(ws, targetRoot) : null;
+  if (!rec && !mem) return { ok: false, error: '未找到记录' };
+  try {
+    if (rec) fs.rmSync(recordFile(rec.root), { force: true });
+    if (ws && targetRoot) removeFromColumn(ws, targetRoot);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function listColumnsAction() {
+  const ws = readState().workspaceRoot || '';
+  const store = readColumnsStore(ws);
+  return { ok: true, workspaceRoot: ws, ...store };
+}
+
+function createColumnAction(input = {}) {
+  const ws = readState().workspaceRoot || '';
+  const out = createColumn(ws, input);
+  return out.ok ? { ok: true, column: out.column, columns: out.store.columns } : out;
+}
+
+function updateColumnAction(input = {}) {
+  const ws = readState().workspaceRoot || '';
+  const out = updateColumn(ws, String(input?.seriesId || ''), input);
+  return out.ok ? { ok: true, column: out.column, columns: out.store.columns } : out;
+}
+
+function dissolveColumnAction(input = {}) {
+  const ws = readState().workspaceRoot || '';
+  const out = dissolveColumn(ws, String(input?.seriesId || ''));
+  return out.ok ? { ok: true, removedMemberships: out.removedMemberships, columns: out.store.columns } : out;
+}
+
+function assignColumnAction(input = {}) {
+  const ws = readState().workspaceRoot || '';
+  const targetRoot = String(input?.root || '').trim();
+  if (!targetRoot || !allowedArtifactRoot(targetRoot)) {
+    return { ok: false, error: '作品路径无效或不在工作区内' };
+  }
+  let rec = findArtifact(targetRoot);
+  if (!rec && fs.existsSync(targetRoot)) {
+    const scanned = scanDesignProjects(ws).find((x) => path.resolve(x.root) === path.resolve(targetRoot));
+    const inferredSkill = normalizeTypeId(input?.skill || scanned?.skill || '');
+    if (inferredSkill && Object.hasOwn(SKILL_BY_ID, inferredSkill)) {
+      const regRes = registerArtifact({ skill: inferredSkill, root: targetRoot, title: scanned?.title });
+      if (regRes.ok) rec = regRes.record;
+    }
+  }
+  const out = assignToColumn(ws, {
+    root: targetRoot,
+    seriesId: String(input?.seriesId || ''),
+    issueNumber: input?.issueNumber,
+    artifactId: String(input?.artifactId || rec?.id || ''),
+  });
+  return out.ok ? { ok: true, membership: out.membership, columns: out.store.columns } : out;
+}
+
+function removeColumnItemAction(input = {}) {
+  const ws = readState().workspaceRoot || '';
+  const out = removeFromColumn(ws, String(input?.root || ''));
+  return { ok: true, removed: out.removed, columns: out.store?.columns || [] };
+}
+
+async function updateArtifactAction(input = {}) {
+  const root = String(input?.root || '');
+  const skill = input?.skill || '';
+  let rec = findArtifact(root);
+  if (!rec && allowedArtifactRoot(root)) {
+    const regRes = registerArtifact({ skill: skill || 'design', root, title: input?.title });
+    if (regRes.ok) rec = regRes.record;
+  }
+  if (!rec) return { ok: false, error: 'not recorded' };
+  if (typeof input?.pinned === 'boolean') rec.pinned = input.pinned;
+  if (input?.title) {
+    const clean = cleanTitle(input.title);
+    if (clean) await renameArtifact(rec.skill, root, clean);
+    rec.title = clean || rec.title;
+  }
+  writeRecord(rec);
+  if (rec.id && typeof input?.pinned === 'boolean') {
+    await callDaemonApi('artifacts.update', { id: rec.id, pinned: input.pinned }).catch(() => {});
+  }
+  return { ok: true, record: rec };
+}
+
+async function deleteArtifactAction(input = {}) {
+  const root = String(input?.root || '');
+  let rec = findArtifact(root);
+  if (!rec && allowedArtifactRoot(root)) {
+    const scanned = scanDesignProjects(readState().workspaceRoot || '').find((x) => x.root === root);
+    if (scanned) rec = { v: 1, root, skill: scanned.skill, title: scanned.title, openedAt: new Date().toISOString() };
+  }
+  if (!rec) return { ok: false, error: 'not recorded' };
+  try {
+    if (rec.id) await callDaemonApi('artifacts.delete', { id: rec.id }).catch(() => {});
+    const out = trashArtifact(rec, { moveFolder: input?.moveFolder === true });
+    return { ok: true, ...out };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function restoreArtifactAction(input = {}) {
+  try {
+    const rec = restoreArtifact(input?.id || '');
+    if (rec.id) await callDaemonApi('artifacts.restore', { id: rec.id }).catch(() => {});
+    return { ok: true, record: rec };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function renameArtifactAction(input = {}) {
+  const root = String(input?.root || '');
+  const skill = input?.skill || findArtifact(root)?.skill || '';
+  const clean = cleanTitle(input?.name || input?.title);
+  if (!clean) return { ok: false, error: 'invalid title' };
+  try {
+    await renameArtifact(skill, root, clean, input?.newRoot || '');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+function getRuntimeStatusAction() {
+  return { ok: true, ...getRuntimeStatus() };
+}
+
+function retryRuntimeAction() {
+  ensureRuntime().catch(() => {});
+  return { ok: true, runtime: getRuntimeStatus() };
+}
+
+async function importRuntimeAction(input = {}) {
+  if (typeof input?.uploadId === 'string' && Number.isInteger(input.chunkIndex) && Number.isInteger(input.totalChunks)) {
+    if (input.totalChunks <= 0 || input.chunkIndex < 0 || input.chunkIndex >= input.totalChunks) {
+      return { ok: false, error: '非法的分片参数' };
+    }
+    let entry = chunkUploads.get(input.uploadId);
+    if (!entry) {
+      entry = { chunks: new Array(input.totalChunks), received: 0, fileName: input.fileName || 'upload.tgz' };
+      chunkUploads.set(input.uploadId, entry);
+    }
+    if (!entry.chunks[input.chunkIndex]) entry.received++;
+    entry.chunks[input.chunkIndex] = Buffer.from(String(input.dataBase64 || ''), 'base64');
+    if (entry.received < input.totalChunks) {
+      return { ok: true, pending: true, received: entry.received, totalChunks: entry.totalChunks };
+    }
+    chunkUploads.delete(input.uploadId);
+    const full = Buffer.concat(entry.chunks);
+    return await importOfflineTarball({ buffer: full, fileName: entry.fileName });
+  }
+  return await importOfflineTarball({ filePath: input?.filePath, base64: input?.base64, fileName: input?.fileName });
+}
+
+function toggleTypeAction(input = {}) {
+  const id = String(input?.id || '').trim();
+  if (!id) return { ok: false, error: 'missing type id' };
+  const s = readOaSettings();
+  const set = new Set(Array.isArray(s.disabledTypes) ? s.disabledTypes : []);
+  if (input?.enabled === false) set.add(id); else set.delete(id);
+  writeOaSettings({ ...s, disabledTypes: [...set] });
+  return { ok: true, disabledTypes: [...set] };
+}
+
+function trustProjectTypesAction(input = {}) {
+  const rawWs = String(input?.workspace || readState().workspaceRoot || '').trim();
+  if (!rawWs) return { ok: false, error: 'missing workspace' };
+  const ws = path.resolve(rawWs);
+  const s = readOaSettings();
+  const list = new Set((Array.isArray(s.trustedProjects) ? s.trustedProjects : []).map((p) => path.resolve(p)));
+  list.add(ws);
+  writeOaSettings({ ...s, trustedProjects: [...list] });
+  return { ok: true, trustedProjects: [...list] };
+}
+
+function installTypePackageAction(input = {}) {
+  try {
+    if (input?.preview) {
+      const prev = inspectOatypePackage(input.filePath);
+      if (!prev.ok) return prev;
+      const { entries: _entries, ...rest } = prev;
+      return rest;
+    }
+    if (input?.confirm !== true) return { ok: false, error: '需要 confirm: true 二次确认' };
+    return installOatypePackage(input.filePath);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+function getVoiceStatusAction() {
+  return readVoiceStatus();
+}
+
+function listVoiceWorkspaceDocsAction() {
+  const ws = readState().workspaceRoot || '';
+  return { ok: true, docs: listWorkspaceTextDocs(ws) };
+}
+
+function saveVoiceProfileAction(input = {}) {
+  return saveVoiceProfile(input?.content);
+}
+
+async function learnVoiceAction(input = {}, opts = {}) {
+  const ws = readState().workspaceRoot || '';
+  const rawPaths = Array.isArray(input?.filePaths) ? input.filePaths : [];
+  const validPaths = [];
+  for (const fp of rawPaths) {
+    if (!String(fp || '').trim()) continue;
+    const checked = validateSampleFilePath(ws, fp);
+    if (!checked.ok) {
+      opts.onClientError?.(400);
+      return { ok: false, error: checked.error };
+    }
+    validPaths.push(checked.path);
+  }
+  const inlineList = [];
+  if (typeof input?.pastedText === 'string' && input.pastedText.trim()) inlineList.push(input.pastedText.trim());
+  if (Array.isArray(input?.selectedSnippets)) {
+    for (const s of input.selectedSnippets) {
+      if (typeof s === 'string' && s.trim()) inlineList.push(s.trim());
+    }
+  }
+  if (!validPaths.length && !inlineList.length) {
+    opts.onClientError?.(400);
+    return { ok: false, error: '请至少提供粘贴样本、本地文档或已勾选对话片段' };
+  }
+  const savedSamples = saveVoiceSamples(inlineList);
+  const starter = buildVoiceLearnStarter({
+    sampleFiles: [...validPaths, ...savedSamples.savedFiles],
+    inlineSamples: inlineList,
+    profileFilePath: voiceProfilePath(),
+  });
+  const launched = await launchAgent(starter, cleanAgentId(input?.agent));
+  return { ...launched, savedSampleCount: savedSamples.count };
+}
+
+async function scanVoiceSessionsAction() {
+  const ws = readState().workspaceRoot || '';
+  return await scanOrcaSessionsForVoice(ws, voiceScanDeps);
+}
+
+function purgeVoiceAction(input = {}) {
+  if (input?.confirm !== true) {
+    return { ok: false, error: '需要 confirm: true 二次确认' };
+  }
+  return purgeVoiceData();
+}
+
+async function exportRenderAction(input = {}) {
+  const out = await handleExportRenderHttp(input);
+  if (!out.ok) return out;
+  const { buffer, ...meta } = out;
+  return {
+    ...meta,
+    bytes: buffer.length,
+    dataBase64: buffer.toString('base64'),
+  };
+}
+
 const sseClients = new Set();
 onRuntimeProgress((ev) => {
   const line = `data: ${JSON.stringify(ev)}\n\n`;
@@ -4478,17 +4824,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/list') return res.end(JSON.stringify(await listArtifactsViewsAsync()));
     if (url.pathname === '/api/types') return res.end(JSON.stringify(await listTypesInfo(readState().workspaceRoot)));
-    if (url.pathname === '/api/voice') return res.end(JSON.stringify(readVoiceStatus()));
-    if (url.pathname === '/api/voice/workspace-docs') {
-      const ws = readState().workspaceRoot || '';
-      return res.end(JSON.stringify({ ok: true, docs: listWorkspaceTextDocs(ws) }));
-    }
-    if (url.pathname === '/api/columns') {
-      const ws = readState().workspaceRoot || '';
-      const store = readColumnsStore(ws);
-      return res.end(JSON.stringify({ ok: true, workspaceRoot: ws, ...store }));
-    }
-    if (url.pathname === '/api/runtime/status') return res.end(JSON.stringify({ ok: true, ...getRuntimeStatus() }));
+    if (url.pathname === '/api/voice') return res.end(JSON.stringify(getVoiceStatusAction()));
+    if (url.pathname === '/api/voice/workspace-docs') return res.end(JSON.stringify(listVoiceWorkspaceDocsAction()));
+    if (url.pathname === '/api/columns') return res.end(JSON.stringify(listColumnsAction()));
+    if (url.pathname === '/api/runtime/status') return res.end(JSON.stringify(getRuntimeStatusAction()));
     if (url.pathname === '/api/runtime/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write(`data: ${JSON.stringify(getRuntimeStatus())}\n\n`);
@@ -4578,225 +4917,51 @@ const server = http.createServer(async (req, res) => {
       return finish(r);
     }
     if (url.pathname === '/api/start') return finish(await startFromArtifact(input));
-    if (url.pathname === '/api/forget') {
-      const targetRoot = String(input.root || '');
-      const rec = findArtifact(targetRoot);
-      const ws = readState().workspaceRoot || '';
-      const mem = ws && targetRoot ? getMembership(ws, targetRoot) : null;
-      if (!rec && !mem) return finish({ ok: false, error: '未找到记录' });
-      try {
-        if (rec) fs.rmSync(recordFile(rec.root), { force: true });
-        if (ws && targetRoot) removeFromColumn(ws, targetRoot);
-        return finish({ ok: true });
-      } catch (err) {
-        return finish({ ok: false, error: err.message });
-      }
-    }
+    if (url.pathname === '/api/forget') return finish(forgetArtifactAction(input));
     if (url.pathname === '/api/columns/create') {
-      const ws = readState().workspaceRoot || '';
-      const out = createColumn(ws, input);
+      const out = createColumnAction(input);
       if (!out.ok) res.statusCode = 400;
-      return finish(out.ok ? { ok: true, column: out.column, columns: out.store.columns } : out);
+      return finish(out);
     }
     if (url.pathname === '/api/columns/update') {
-      const ws = readState().workspaceRoot || '';
-      const out = updateColumn(ws, String(input.seriesId || ''), input);
+      const out = updateColumnAction(input);
       if (!out.ok) res.statusCode = 400;
-      return finish(out.ok ? { ok: true, column: out.column, columns: out.store.columns } : out);
+      return finish(out);
     }
     if (url.pathname === '/api/columns/dissolve') {
-      const ws = readState().workspaceRoot || '';
-      const out = dissolveColumn(ws, String(input.seriesId || ''));
+      const out = dissolveColumnAction(input);
       if (!out.ok) res.statusCode = 400;
-      return finish(out.ok ? { ok: true, removedMemberships: out.removedMemberships, columns: out.store.columns } : out);
+      return finish(out);
     }
     if (url.pathname === '/api/columns/assign') {
-      const ws = readState().workspaceRoot || '';
-      const targetRoot = String(input.root || '').trim();
-      if (!targetRoot || !allowedArtifactRoot(targetRoot)) {
-        res.statusCode = 400;
-        return finish({ ok: false, error: '作品路径无效或不在工作区内' });
-      }
-      let rec = findArtifact(targetRoot);
-      if (!rec && fs.existsSync(targetRoot)) {
-        const scanned = scanDesignProjects(ws).find((x) => path.resolve(x.root) === path.resolve(targetRoot));
-        const inferredSkill = normalizeTypeId(input.skill || scanned?.skill || '');
-        if (inferredSkill && Object.hasOwn(SKILL_BY_ID, inferredSkill)) {
-          const regRes = registerArtifact({ skill: inferredSkill, root: targetRoot, title: scanned?.title });
-          if (regRes.ok) rec = regRes.record;
-        }
-      }
-      const out = assignToColumn(ws, {
-        root: targetRoot,
-        seriesId: String(input.seriesId || ''),
-        issueNumber: input.issueNumber,
-        artifactId: String(input.artifactId || rec?.id || ''),
-      });
+      const out = assignColumnAction(input);
       if (!out.ok) res.statusCode = 400;
-      return finish(out.ok ? { ok: true, membership: out.membership, columns: out.store.columns } : out);
+      return finish(out);
     }
-    if (url.pathname === '/api/columns/remove-item') {
-      const ws = readState().workspaceRoot || '';
-      const out = removeFromColumn(ws, String(input.root || ''));
-      return finish({ ok: true, removed: out.removed, columns: out.store?.columns || [] });
-    }
-    if (url.pathname === '/api/update') {
-      let rec = findArtifact(root);
-      if (!rec && allowedArtifactRoot(root)) {
-        const regRes = registerArtifact({ skill: skill || 'design', root, title: input.title });
-        if (regRes.ok) rec = regRes.record;
-      }
-      if (!rec) return finish({ ok: false, error: 'not recorded' });
-      if (typeof input.pinned === 'boolean') rec.pinned = input.pinned;
-      if (input.title) {
-        const clean = cleanTitle(input.title);
-        if (clean) await renameArtifact(rec.skill, root, clean);
-        rec.title = clean || rec.title;
-      }
-      writeRecord(rec);
-      if (rec.id && typeof input.pinned === 'boolean') {
-        await callDaemonApi('artifacts.update', { id: rec.id, pinned: input.pinned }).catch(() => {});
-      }
-      return finish({ ok: true, record: rec });
-    }
-    if (url.pathname === '/api/delete') {
-      let rec = findArtifact(root);
-      if (!rec && allowedArtifactRoot(root)) {
-        const scanned = scanDesignProjects(readState().workspaceRoot || '').find((x) => x.root === root);
-        if (scanned) rec = { v: 1, root, skill: scanned.skill, title: scanned.title, openedAt: new Date().toISOString() };
-      }
-      if (!rec) return finish({ ok: false, error: 'not recorded' });
-      try {
-        if (rec.id) await callDaemonApi('artifacts.delete', { id: rec.id }).catch(() => {});
-        const out = trashArtifact(rec, { moveFolder: input.moveFolder === true });
-        return finish({ ok: true, ...out });
-      } catch (e) {
-        return finish({ ok: false, error: e.message });
-      }
-    }
-    if (url.pathname === '/api/restore') {
-      try {
-        const rec = restoreArtifact(input.id || '');
-        if (rec.id) await callDaemonApi('artifacts.restore', { id: rec.id }).catch(() => {});
-        return finish({ ok: true, record: rec });
-      } catch (e) {
-        return finish({ ok: false, error: e.message });
-      }
-    }
+    if (url.pathname === '/api/columns/remove-item') return finish(removeColumnItemAction(input));
+    if (url.pathname === '/api/update') return finish(await updateArtifactAction(input));
+    if (url.pathname === '/api/delete') return finish(await deleteArtifactAction(input));
+    if (url.pathname === '/api/restore') return finish(await restoreArtifactAction(input));
     if (url.pathname === '/api/create') return finish(await createExample(skill, input.name));
-    if (url.pathname === '/api/rename') {
-      const clean = cleanTitle(input.name || input.title);
-      if (!clean) return finish({ ok: false, error: 'invalid title' });
-      try {
-        await renameArtifact(skill, root, clean, input.newRoot || '');
-        return finish({ ok: true });
-      } catch (e) {
-        return finish({ ok: false, error: e.message });
-      }
-    }
-    if (url.pathname === '/api/runtime/retry') {
-      ensureRuntime().catch(() => {});
-      return finish({ ok: true, runtime: getRuntimeStatus() });
-    }
-    if (url.pathname === '/api/runtime/import') {
-      if (typeof input.uploadId === 'string' && Number.isInteger(input.chunkIndex) && Number.isInteger(input.totalChunks)) {
-        let entry = chunkUploads.get(input.uploadId);
-        if (!entry) {
-          entry = { chunks: new Array(input.totalChunks), received: 0, fileName: input.fileName || 'upload.tgz' };
-          chunkUploads.set(input.uploadId, entry);
-        }
-        entry.chunks[input.chunkIndex] = Buffer.from(String(input.dataBase64 || ''), 'base64');
-        entry.received++;
-        if (entry.received < input.totalChunks) {
-          return finish({ ok: true, pending: true, received: entry.received, totalChunks: entry.totalChunks });
-        }
-        chunkUploads.delete(input.uploadId);
-        const full = Buffer.concat(entry.chunks);
-        return finish(await importOfflineTarball({ buffer: full, fileName: entry.fileName }));
-      }
-      return finish(await importOfflineTarball({ filePath: input.filePath, base64: input.base64, fileName: input.fileName }));
-    }
-    if (url.pathname === '/api/types/toggle') {
-      const id = String(input.id || '').trim();
-      if (!id) return finish({ ok: false, error: 'missing type id' });
-      const s = readOaSettings();
-      const set = new Set(Array.isArray(s.disabledTypes) ? s.disabledTypes : []);
-      if (input.enabled === false) set.add(id); else set.delete(id);
-      writeOaSettings({ ...s, disabledTypes: [...set] });
-      return finish({ ok: true, disabledTypes: [...set] });
-    }
-    if (url.pathname === '/api/types/trust-project') {
-      const ws = path.resolve(String(input.workspace || readState().workspaceRoot || ''));
-      if (!ws) return finish({ ok: false, error: 'missing workspace' });
-      const s = readOaSettings();
-      const list = new Set((Array.isArray(s.trustedProjects) ? s.trustedProjects : []).map((p) => path.resolve(p)));
-      list.add(ws);
-      writeOaSettings({ ...s, trustedProjects: [...list] });
-      return finish({ ok: true, trustedProjects: [...list] });
-    }
-    if (url.pathname === '/api/types/install') {
-      try {
-        if (input.preview) {
-          const prev = inspectOatypePackage(input.filePath);
-          if (!prev.ok) return finish(prev);
-          const { entries: _entries, ...rest } = prev;
-          return finish(rest);
-        }
-        if (input.confirm !== true) return finish({ ok: false, error: '需要 confirm: true 二次确认' });
-        return finish(installOatypePackage(input.filePath));
-      } catch (e) {
-        return finish({ ok: false, error: e.message });
-      }
-    }
+    if (url.pathname === '/api/rename') return finish(await renameArtifactAction(input));
+    if (url.pathname === '/api/runtime/retry') return finish(retryRuntimeAction());
+    if (url.pathname === '/api/runtime/import') return finish(await importRuntimeAction(input));
+    if (url.pathname === '/api/types/toggle') return finish(toggleTypeAction(input));
+    if (url.pathname === '/api/types/trust-project') return finish(trustProjectTypesAction(input));
+    if (url.pathname === '/api/types/install') return finish(installTypePackageAction(input));
     if (url.pathname === '/api/voice/save') {
-      const out = saveVoiceProfile(input.content);
+      const out = saveVoiceProfileAction(input);
       if (!out.ok) res.statusCode = 400;
       return finish(out);
     }
     if (url.pathname === '/api/voice/learn') {
-      const ws = readState().workspaceRoot || '';
-      const rawPaths = Array.isArray(input.filePaths) ? input.filePaths : [];
-      const validPaths = [];
-      for (const fp of rawPaths) {
-        if (!String(fp || '').trim()) continue;
-        const checked = validateSampleFilePath(ws, fp);
-        if (!checked.ok) {
-          res.statusCode = 400;
-          return finish({ ok: false, error: checked.error });
-        }
-        validPaths.push(checked.path);
-      }
-      const inlineList = [];
-      if (typeof input.pastedText === 'string' && input.pastedText.trim()) inlineList.push(input.pastedText.trim());
-      if (Array.isArray(input.selectedSnippets)) {
-        for (const s of input.selectedSnippets) {
-          if (typeof s === 'string' && s.trim()) inlineList.push(s.trim());
-        }
-      }
-      if (!validPaths.length && !inlineList.length) {
-        res.statusCode = 400;
-        return finish({ ok: false, error: '请至少提供粘贴样本、本地文档或已勾选对话片段' });
-      }
-      const savedSamples = saveVoiceSamples(inlineList);
-      const starter = buildVoiceLearnStarter({
-        sampleFiles: [...validPaths, ...savedSamples.savedFiles],
-        inlineSamples: inlineList,
-        profileFilePath: voiceProfilePath(),
-      });
-      const launched = await launchAgent(starter, cleanAgentId(input.agent));
-      return finish({ ...launched, savedSampleCount: savedSamples.count });
+      return finish(await learnVoiceAction(input, { onClientError: (code) => { res.statusCode = code; } }));
     }
-    if (url.pathname === '/api/voice/scan-sessions') {
-      const ws = readState().workspaceRoot || '';
-      const out = await scanOrcaSessionsForVoice(ws, voiceScanDeps);
-      return finish(out);
-    }
+    if (url.pathname === '/api/voice/scan-sessions') return finish(await scanVoiceSessionsAction());
     if (url.pathname === '/api/voice/purge') {
-      if (input.confirm !== true) {
-        res.statusCode = 400;
-        return finish({ ok: false, error: '需要 confirm: true 二次确认' });
-      }
-      return finish(purgeVoiceData());
+      const out = purgeVoiceAction(input);
+      if (!out.ok) res.statusCode = 400;
+      return finish(out);
     }
     if (url.pathname === '/api/export-render') {
       const out = await handleExportRenderHttp(input);
@@ -4860,6 +5025,36 @@ export {
   GALLERY_STR,
   dshHome,
   server,
+  setGalleryRuntimeContext,
+  readState,
+  registerArtifact,
+  listTypesInfo,
+  getBootstrapData,
+  getArtifactThumbs,
+  forgetArtifactAction,
+  listColumnsAction,
+  createColumnAction,
+  updateColumnAction,
+  dissolveColumnAction,
+  assignColumnAction,
+  removeColumnItemAction,
+  updateArtifactAction,
+  deleteArtifactAction,
+  restoreArtifactAction,
+  renameArtifactAction,
+  getRuntimeStatusAction,
+  retryRuntimeAction,
+  importRuntimeAction,
+  toggleTypeAction,
+  trustProjectTypesAction,
+  installTypePackageAction,
+  getVoiceStatusAction,
+  listVoiceWorkspaceDocsAction,
+  saveVoiceProfileAction,
+  learnVoiceAction,
+  scanVoiceSessionsAction,
+  purgeVoiceAction,
+  exportRenderAction,
 };
 
 if (process.argv[1] === __filename) {
