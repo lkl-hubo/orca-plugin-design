@@ -544,8 +544,9 @@ test('6. Manifest 与左侧边栏页面校验：含 pages[0]、无 statusBarItem
   assert.ok(Array.isArray(manifest.contributes.pages) && manifest.contributes.pages.length >= 1);
   assert.equal(manifest.contributes.pages[0].id, 'studio');
   assert.equal(manifest.contributes.pages[0].title, '设计中心');
-  assert.equal(manifest.contributes.pages[0].icon, 'assets/sidebar-icon.svg');
-  assert.ok(fs.existsSync(path.join(ROOT, 'assets/sidebar-icon.svg')), 'sidebar icon svg must exist');
+  assert.equal(manifest.contributes.pages[0].icon, 'assets/sidebar-icon.png');
+  assert.match(manifest.contributes.pages[0].icon, /\.(?:png|webp)$/i, 'PMStudio orcad only generates iconUrl for .png/.webp page icons');
+  assert.ok(fs.existsSync(path.join(ROOT, 'assets/sidebar-icon.png')), 'sidebar icon png must exist');
   assert.equal(manifest.contributes.pages[0].ui, 'components');
   assert.equal(manifest.contributes.pages[0].entry, 'src/panel.tsx');
   assert.equal(manifest.contributes.pages[0].sidebar?.placement, 'primary');
