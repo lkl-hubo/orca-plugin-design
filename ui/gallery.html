@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>作品 · 设计中心</title>
+<script>
+try {
+  const requested = new URLSearchParams(location.search).get('lang');
+  const savedLang = localStorage.getItem('ps_lang');
+  const selectedLang = ['zh', 'en'].includes(requested) ? requested : ['zh', 'en'].includes(savedLang) ? savedLang : 'zh';
+  document.documentElement.lang = selectedLang === 'en' ? 'en' : 'zh-CN';
+  const qScheme = new URLSearchParams(location.search).get('scheme');
+  const savedScheme = qScheme === 'dark' || qScheme === 'light'
+    ? qScheme
+    : (localStorage.getItem('ps-scheme-manual') ? localStorage.getItem('ps-scheme') : '');
+  if (savedScheme === 'dark' || savedScheme === 'light') {
+    document.documentElement.dataset.scheme = savedScheme;
+  } else if (document.documentElement.classList.contains('dark')) {
+    document.documentElement.dataset.scheme = 'dark';
+  } else if (document.documentElement.classList.contains('light')) {
+    document.documentElement.dataset.scheme = 'light';
+  }
+} catch {}
+</script>
+<link rel="stylesheet" href="./gallery.css">
+</head>
+<body>
+
+<div class="bda-page" id="listView">
+  <div id="l1Banner" class="l1-banner hidden">
+    <span id="l1BannerText" data-i18n="l1Banner">评论已暂存，将在下次 Agent 对话或运行指令时读取</span>
+    <div class="l1-banner-actions">
+      <button type="button" class="bda-btn" id="copyCommentsBtn" data-i18n="l1CopyComments">复制评论指令发给 Agent</button>
+      <button type="button" class="bda-toast-close" id="closeL1BannerBtn" aria-label="关闭">✕</button>
+    </div>
+  </div>
+  <div class="bda-scroll">
+    <div class="bda-content">
+      <div class="bda-heading">
+        <div class="bda-heading-title">
+          <h1 data-i18n="works">作品</h1>
+          <span class="bda-ws" id="wsLabel"></span>
+        </div>
+        <div class="bda-tools">
+          <button type="button" class="bda-btn" id="humanizeBtn" data-i18n="humanizeBtn">去 AI 味</button>
+          <button type="button" class="bda-btn" id="voiceBtn" data-i18n="voiceBtn">语气档案</button>
+          <button type="button" class="bda-btn" id="typesBtn" data-i18n="typesBtn">类型管理</button>
+          <button type="button" class="bda-btn" id="languageBtn" data-i18n-title="language" title="切换语言">EN</button>
+          <div class="bda-search">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+            <input id="q" data-i18n-placeholder="searchPlaceholder" placeholder="搜索作品 (/)" data-i18n-label="search" aria-label="搜索作品">
+            <button type="button" id="clearSearch" class="hidden" data-i18n-title="clearSearch" title="清除搜索">
+              <svg viewBox="0 0 16 16" width="12" height="12" stroke="currentColor" stroke-width="1.3"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
+            </button>
+          </div>
+          <button type="button" class="bda-tool" id="filterBtn" data-i18n-title="sortFilter" title="排序和筛选">
+            <svg viewBox="0 0 16 16" width="16" height="16" stroke="currentColor" stroke-width="1.3"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg>
+          </button>
+          <button type="button" class="bda-tool" id="viewModeBtn" data-i18n-title="switchView" title="切换视图">
+            <svg id="viewModeIcon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3"></svg>
+          </button>
+          <button type="button" class="bda-tool" id="reloadBtn" data-i18n-title="refresh" title="刷新列表">
+            <svg viewBox="0 0 16 16" width="15" height="15" stroke="currentColor" stroke-width="1.3" fill="none"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L14 6m0-4v4h-4"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="bda-section-title" data-i18n="new">新建</div>
+      <ul class="bda-tiles" id="tiles"></ul>
+
+      <div class="bda-section-title" data-i18n="examples">官方示例</div>
+      <ul class="bda-tiles" id="examples"></ul>
+
+      <div class="bda-section-title" data-i18n="workflows">工作流</div>
+      <ul class="bda-tiles bda-recipes" id="recipes"></ul>
+
+      <div class="bda-section-title">
+        <span id="listHeading" data-i18n="allWorks">全部作品</span>
+        <span class="bda-section-actions">
+          <button type="button" class="bda-chip-btn hidden" id="groupModeBtn" data-i18n="groupByColumn">按专栏分组</button>
+          <button type="button" class="bda-chip-btn" id="newColumnBtn" data-i18n="newColumn">+ 新建专栏</button>
+        </span>
+      </div>
+      <div id="container">
+        <div class="bda-skeleton-grid"><div class="bda-skel-card"></div><div class="bda-skel-card"></div><div class="bda-skel-card"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="dialogScrim" class="bda-scrim hidden"></div>
+<div id="toast" class="hidden"></div>
+<div id="menuLayer"></div>
+
+<script type="module" src="./gallery.js"></script>
+</body>
+</html>
